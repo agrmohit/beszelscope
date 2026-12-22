@@ -11,7 +11,7 @@ export TZ := UTC
 export LANG := C.UTF-8
 # Run exactly the Go that go.mod pins, as CI does, not a newer local one:
 # govulncheck checks the standard library of the Go that runs it.
-export GOTOOLCHAIN := $(shell awk '/^toolchain/ {print $$2}' go.mod)
+export GOTOOLCHAIN := go$(shell awk '/^go / {print $$2}' go.mod)
 
 # Tools live in their own modfiles to keep their deps out of go.mod.
 LINT := go tool -modfile=tools/golangci-lint.mod golangci-lint

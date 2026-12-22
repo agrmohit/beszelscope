@@ -97,7 +97,7 @@ An app that cannot start programs can reach `beszelscope http` over the network 
 2. Rename it to `beszelscope` (keep the `.exe` on Windows) and move it to a folder on your `PATH`. On macOS and Linux, make it executable with `chmod +x beszelscope`.
 3. The binaries are not code signed, so a copy downloaded with a browser is flagged on first run. Clear the flag with `xattr -d com.apple.quarantine <file>` on macOS, or `Unblock-File <file>` in PowerShell on Windows. Copies fetched with `gh` or `curl` are not flagged.
 
-**With Go** (1.27 or later). This installs into `$(go env GOPATH)/bin`:
+**With Go** (1.27.5 or later; an older Go downloads 1.27.5 itself). This installs into `$(go env GOPATH)/bin`:
 
 ```sh
 go install github.com/agrmohit/beszelscope/cmd/beszelscope@latest
