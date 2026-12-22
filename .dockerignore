@@ -1,0 +1,3 @@
+# The image holds only the release binary; send nothing else to the builder.
+*
+!dist/beszelscope_*_linux_*

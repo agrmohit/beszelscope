@@ -41,6 +41,9 @@ jobs:
       id-token: write           # Sigstore certificate for the attestation
       attestations: write       # store the attestation
       artifact-metadata: write  # the attestation's storage record
+      packages: write           # push the image and its attestation to ghcr.io
+    env:
+      IMAGE: ghcr.io/agrmohit/beszelscope
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,6 +60,52 @@ jobs:
       - uses: actions/attest@v4
         with:
           subject-checksums: dist/checksums.txt
+
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      # Pushed by digest, with no tag: the tags go on after the attestation,
+      # so no tag ever names an unattested image. No BuildKit provenance: the
+      # GitHub attestation is the one record. ghcr reads a multi-platform
+      # image's description from the index annotation.
+      - name: Build and push the image
+        id: image
+        run: |
+          docker buildx create --use
+          created="$(TZ=UTC git log -1 --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd)"
+          docker buildx build --platform linux/arm64,linux/amd64 --provenance=false \
+            --build-arg VERSION="$GITHUB_REF_NAME" \
+            --build-arg REVISION="$GITHUB_SHA" \
+            --build-arg CREATED="$created" \
+            --annotation "index:org.opencontainers.image.description=beszelscope: a read-only MCP server for a Beszel hub" \
+            --annotation "index:org.opencontainers.image.source=https://github.com/agrmohit/beszelscope" \
+            --annotation "index:org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
+            --annotation "index:org.opencontainers.image.created=$created" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/image.json" .
+          digest="$(jq -er '."containerimage.digest" | strings' "$RUNNER_TEMP/image.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "unexpected image digest: $digest" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/agrmohit/beszelscope
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+
+      # v1.2.3 also moves :1.2, :1 and :latest, so a deploy can follow a line.
+      - name: Tag the image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          minor="${version%.*}"
+          major="${version%%.*}"
+          docker buildx imagetools create "$IMAGE@$DIGEST" \
+            --tag "$IMAGE:$GITHUB_REF_NAME" --tag "$IMAGE:$minor" --tag "$IMAGE:$major" --tag "$IMAGE:latest"
 
       - env:
           GH_TOKEN: ${{ github.token }}
