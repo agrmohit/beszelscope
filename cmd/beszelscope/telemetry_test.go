@@ -39,11 +39,32 @@ func (r recorder) Handle(_ context.Context, rec slog.Record) error {
 	return nil
 }
 
+// TestUTCTime: slog stamps local time, and the stderr line must be UTC.
+// It takes a non-UTC time instead of setting time.Local, a process global
+// that goroutines left by other tests read.
+func TestUTCTime(t *testing.T) {
+	ist := time.Date(2026, 12, 23, 3, 30, 0, 0, time.FixedZone("IST", 5*3600+1800))
+	tests := []struct {
+		name   string
+		groups []string
+		attr   slog.Attr
+		want   string
+	}{
+		{name: "record time becomes UTC", attr: slog.Time(slog.TimeKey, ist), want: "2026-12-22 22:00:00 +0000 UTC"},
+		{name: "UTC stays UTC", attr: slog.Time(slog.TimeKey, ist.UTC()), want: "2026-12-22 22:00:00 +0000 UTC"},
+		{name: "a time attr in a group is left alone", groups: []string{"g"}, attr: slog.Time(slog.TimeKey, ist), want: "2026-12-23 03:30:00 +0530 IST"},
+		{name: "another key is left alone", attr: slog.Time("expires", ist), want: "2026-12-23 03:30:00 +0530 IST"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := utcTime(tt.groups, tt.attr).Value.Time().String(); got != tt.want {
+				t.Fatalf("got %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLogger(t *testing.T) {
-	// slog stamps local time; a non-UTC zone proves the conversion happens.
-	local := time.Local
-	time.Local = time.FixedZone("IST", 5*3600+1800)
-	t.Cleanup(func() { time.Local = local })
 	tp := sdktrace.NewTracerProvider()
 	spanCtx, span := tp.Tracer("test").Start(t.Context(), "op")
 	defer span.End()
