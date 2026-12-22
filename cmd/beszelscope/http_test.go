@@ -237,6 +237,57 @@ func TestHTTPStalledBodyIsCut(t *testing.T) {
 	}
 }
 
+// TestServeHTTPClosesSessionsInParallel: one session's slow call in flight
+// must not keep shutdown from closing another, idle session.
+func TestServeHTTPClosesSessionsInParallel(t *testing.T) {
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := echoServer()
+	started, release := make(chan struct{}), make(chan struct{})
+	mcp.AddTool(srv, &mcp.Tool{Name: "block"}, func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+		close(started)
+		<-release
+		return &mcp.CallToolResult{}, nil, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serveHTTP(ctx, ln, newHTTPHandler(srv, callerToken, slog.New(slog.DiscardHandler)), srv, slog.New(slog.DiscardHandler))
+	}()
+	url := "http://" + ln.Addr().String() + "/mcp"
+
+	busy := connectHTTP(t, url) // first, so a one-at-a-time close reaches it first
+	defer func() { _ = busy.Close() }()
+	go func() { _, _ = busy.CallTool(t.Context(), &mcp.CallToolParams{Name: "block"}) }()
+	<-started
+	idle := connectHTTP(t, url)
+	defer func() { _ = idle.Close() }()
+	var idleOnServer *mcp.ServerSession
+	for ss := range srv.Sessions() {
+		if ss.ID() == idle.ID() {
+			idleOnServer = ss
+		}
+	}
+	if idleOnServer == nil {
+		t.Fatal("the idle session is not on the server")
+	}
+
+	cancel()
+	idleClosed := make(chan struct{})
+	go func() { _ = idleOnServer.Wait(); close(idleClosed) }()
+	select {
+	case <-idleClosed:
+	case <-time.After(3 * time.Second): // a guard only; the close should be immediate
+		t.Error("the idle session stayed open while another session's call was in flight")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("serveHTTP: %v", err)
+	}
+}
+
 func TestServeHTTPStops(t *testing.T) {
 	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
