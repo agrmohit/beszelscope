@@ -94,6 +94,7 @@ const (
 	genAIOperationNameKey = attribute.Key("gen_ai.operation.name")
 	genAIToolCallArgsKey  = attribute.Key("gen_ai.tool.call.arguments")
 	mcpProtocolVersionKey = attribute.Key("mcp.protocol.version")
+	mcpSessionIDKey       = attribute.Key("mcp.session.id")
 )
 
 // instrument wraps a handler with one root span, one completion log line
@@ -104,17 +105,29 @@ func instrument[In, Out any](t *tools, name string, h mcp.ToolHandlerFor[In, Out
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (res *mcp.CallToolResult, out Out, err error) {
 		ctx = logctx.With(parentFromMeta(ctx, req), slog.String(string(genAIToolNameKey), name))
 		args, _ := json.Marshal(in) // In is a plain struct; this cannot fail
+		// Only Streamable HTTP has a session id; stdio has none.
+		var sessionID string
+		if req != nil && req.Session != nil {
+			sessionID = req.Session.ID()
+		}
+		transport := semconv.NetworkTransportPipe
+		if sessionID != "" {
+			transport = semconv.NetworkTransportTCP
+		}
 		ctx, span := t.tracer.Start(ctx, "tools/call "+name,
 			trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(
 				mcpMethodNameKey.String("tools/call"),
 				genAIToolNameKey.String(name),
 				genAIOperationNameKey.String("execute_tool"),
-				semconv.NetworkTransportPipe,              // stdio
+				transport,
 				genAIToolCallArgsKey.String(string(args)), // opt-in in semconv; kept by choice
 			))
 		// The SDK does not expose the JSON-RPC request id, so jsonrpc.request.id
-		// is left out. Stdio has no session, so mcp.session.id is left out too.
+		// is left out.
+		if sessionID != "" {
+			span.SetAttributes(mcpSessionIDKey.String(sessionID))
+		}
 		if req != nil {
 			if v := req.ProtocolVersion(); v != "" {
 				span.SetAttributes(mcpProtocolVersionKey.String(v))

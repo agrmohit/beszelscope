@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"slices"
@@ -228,6 +230,13 @@ type env struct {
 
 func connect(t *testing.T, h Hub, opts *mcp.ClientOptions) env {
 	t.Helper()
+	return connectOver(t, h, opts, false)
+}
+
+// connectOver connects a client in memory, or over Streamable HTTP when
+// overHTTP is set, so the session has an id.
+func connectOver(t *testing.T, h Hub, opts *mcp.ClientOptions, overHTTP bool) env {
+	t.Helper()
 	rec := tracetest.NewSpanRecorder()
 	logs := &lockedBuffer{}
 	hubURL, err := url.Parse("https://beszel.example.com")
@@ -240,12 +249,23 @@ func connect(t *testing.T, h Hub, opts *mcp.ClientOptions) env {
 		Tracer: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(rec)),
 		Now:    func() time.Time { return captured }, Version: "test",
 	})
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, opts)
+	if overHTTP {
+		ts := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+		t.Cleanup(ts.Close)
+		cs, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: ts.URL}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		return env{cs: cs, spans: rec, logs: logs}
+	}
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, opts).Connect(t.Context(), ct, nil)
+	cs, err := client.Connect(t.Context(), ct, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,6 +581,39 @@ func TestCallSpan(t *testing.T) {
 			}
 			if tt.wantTrace == "" && s.Parent().IsValid() {
 				t.Errorf("span has a parent %v; want a root span", s.Parent())
+			}
+		})
+	}
+}
+
+func TestCallSpanTransport(t *testing.T) {
+	tests := []struct {
+		name          string
+		overHTTP      bool
+		wantTransport string
+		wantSession   bool
+	}{
+		{name: "stdio-like session has no id", wantTransport: "pipe"},
+		{name: "streamable http session", overHTTP: true, wantTransport: "tcp", wantSession: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := connectOver(t, fixtureHub(t), nil, tt.overHTTP)
+			call(t, e.cs, map[string]any{}, nil)
+			spans := e.spans.Ended()
+			if len(spans) != 1 {
+				t.Fatalf("got %d spans, want exactly 1", len(spans))
+			}
+			attrs := map[string]string{}
+			for _, a := range spans[0].Attributes() {
+				attrs[string(a.Key)] = a.Value.String()
+			}
+			if got := attrs["network.transport"]; got != tt.wantTransport {
+				t.Errorf("network.transport = %q, want %q", got, tt.wantTransport)
+			}
+			if got := attrs["mcp.session.id"]; (got != "") != tt.wantSession || (tt.wantSession && got != e.cs.ID()) {
+				t.Errorf("mcp.session.id = %q, want the client's session id %q: %v", got, e.cs.ID(), tt.wantSession)
 			}
 		})
 	}

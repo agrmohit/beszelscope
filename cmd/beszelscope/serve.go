@@ -25,20 +25,44 @@ import (
 
 // serve runs the MCP server until stdin closes or ctx is cancelled.
 func serve(ctx context.Context, env map[string]string, stdin io.Reader, stdout, stderr io.Writer, tokens tokenStore) error {
-	stored, err := storedToken(ctx, tokens, env["BESZELSCOPE_URL"])
+	a, err := newApp(ctx, env, stderr, tokens)
 	if err != nil {
 		return err
+	}
+	defer a.flush()
+	err = a.srv.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}})
+	if errors.Is(err, context.Canceled) {
+		return nil // a signal is a normal way to stop
+	}
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
+	}
+	return nil
+}
+
+// app is the MCP server both transports serve, and its shutdown.
+type app struct {
+	srv   *mcp.Server
+	log   *slog.Logger
+	flush func() // exports buffered telemetry; call once, last
+}
+
+// newApp builds the MCP server from env: config, telemetry, logger, hub
+// client and the startup check.
+func newApp(ctx context.Context, env map[string]string, stderr io.Writer, tokens tokenStore) (app, error) {
+	stored, err := storedToken(ctx, tokens, env["BESZELSCOPE_URL"])
+	if err != nil {
+		return app{}, err
 	}
 	cfg, err := config.Parse(env, stored)
 	if err != nil {
-		return fmt.Errorf("config: %w", err)
+		return app{}, fmt.Errorf("config: %w", err)
 	}
 	tel, err := newTelemetry(ctx, env)
 	if err != nil {
-		return err
+		return app{}, err
 	}
 	log := newLogger(stderr, cfg.LogLevel, tel.logs)
-	defer tel.flush(ctx, log)
 	if tel.warning != nil {
 		log.WarnContext(ctx, "telemetry.partial_resource", slog.String("error", tel.warning.Error()))
 	}
@@ -50,14 +74,7 @@ func serve(ctx context.Context, env map[string]string, stdin io.Reader, stdout, 
 		Hub: h, HubURL: cfg.HubURL, HubVersion: hubVersion, TokenExpiresAt: cfg.TokenExpiresAt,
 		Logger: log, Tracer: tel.tracer, Now: time.Now, Version: version,
 	})
-	err = srv.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(stdin), Writer: nopWriteCloser{stdout}})
-	if errors.Is(err, context.Canceled) {
-		return nil // a signal is a normal way to stop
-	}
-	if err != nil {
-		return fmt.Errorf("serve: %w", err)
-	}
-	return nil
+	return app{srv: srv, log: log, flush: func() { tel.flush(ctx, log) }}, nil
 }
 
 // storedToken returns the Keychain token for the hub in rawURL, or "" when
