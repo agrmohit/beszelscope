@@ -10,7 +10,7 @@ ARG BASE_DIGEST=sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448
 FROM ${BASE_IMAGE}@${BASE_DIGEST}
 # ARGs are scoped to their stage, so these are declared again here.
 # release.yml passes VERSION (the tag), REVISION (the commit) and CREATED (the
-# commit's time, so rebuilding one commit gives the same image config).
+# commit's time). The image config's own created field is still the build time.
 ARG BASE_IMAGE BASE_DIGEST
 ARG TARGETARCH
 ARG VERSION
