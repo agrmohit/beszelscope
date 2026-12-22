@@ -79,11 +79,11 @@ func newHTTPServer(h http.Handler) *http.Server {
 func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler, srv *mcp.Server, log *slog.Logger) error {
 	hs := newHTTPServer(h)
 	// An open event stream holds Shutdown until its deadline, so close the MCP
-	// sessions too. Shutdown runs this after it closes the listener, so no new
-	// session slips in, and its deadline bounds the wait for calls in flight.
+	// sessions too, in parallel: Close waits for that session's calls in flight.
+	// Shutdown runs this after closing the listener; its deadline bounds the wait.
 	hs.RegisterOnShutdown(func() {
 		for ss := range srv.Sessions() {
-			_ = ss.Close()
+			go func() { _ = ss.Close() }()
 		}
 	})
 	served := make(chan error, 1)
