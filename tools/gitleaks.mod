@@ -2,7 +2,7 @@ module github.com/agrmohit/beszelscope/tools/gitleaks
 
 go 1.27
 
-toolchain go1.27.3
+toolchain go1.27.5
 
 tool github.com/zricethezav/gitleaks/v8
 
