@@ -47,6 +47,8 @@ func run(ctx context.Context, args, environ []string, stdin io.Reader, stdout, s
 	switch args[0] {
 	case "check":
 		return checkCmd(ctx, args[1:], envMap(environ), stdout, tokens)
+	case "http":
+		return httpCmd(ctx, args[1:], envMap(environ), stderr, tokens)
 	case "token":
 		return tokenCmd(ctx, args[1:], envMap(environ), stdin, stdout, stderr, tokens)
 	case "version", "--version":
@@ -76,6 +78,7 @@ const usageHead = `beszelscope is a read-only MCP server for a Beszel hub.
 
 Usage:
   beszelscope                serve MCP over stdin and stdout
+  beszelscope http           serve MCP over Streamable HTTP at /mcp
   beszelscope check          show the hub and token, and check them with the hub
 `
 
@@ -86,6 +89,8 @@ Environment:
   BESZELSCOPE_TOKEN                hub token, when it is not in the Keychain
   BESZELSCOPE_ALLOW_INSECURE_HTTP  1 or true to allow http to a non-loopback hub
   BESZELSCOPE_LOG_LEVEL            debug, info (default), warn or error
+  BESZELSCOPE_HTTP_ADDR            http: host:port to listen on (default 127.0.0.1:8080)
+  BESZELSCOPE_HTTP_TOKEN           http: bearer token callers must send, 32+ printable ASCII
   OTEL_EXPORTER_OTLP_ENDPOINT      turns on OTLP/HTTP trace and log export
 `
 

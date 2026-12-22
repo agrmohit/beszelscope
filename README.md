@@ -10,7 +10,7 @@ beszelscope is a read-only MCP server for [Beszel](https://beszel.dev), a lightw
 ## Requirements <!-- omit from toc -->
 
 - **A Beszel hub** that you can administer
-- **An AI app that runs local MCP servers.** Most local AI harnesses can use it. Web based ones that expect http or sse cannot (claude.ai, chatgpt on web, mobile apps)
+- **An AI app that runs local MCP servers**, or one that connects to an MCP server over HTTP with a bearer token (see [Run it over HTTP](#run-it-over-http)). Most local AI harnesses can use it. Hosted web apps that need a public HTTPS address with sign-in cannot (claude.ai, chatgpt on web, mobile apps)
 
 ## Table of Contents <!-- omit from toc -->
 
@@ -19,6 +19,7 @@ beszelscope is a read-only MCP server for [Beszel](https://beszel.dev), a lightw
 - [Install](#install)
 - [Connect it to your hub](#connect-it-to-your-hub)
 - [Add it to your AI app](#add-it-to-your-ai-app)
+- [Run it over HTTP](#run-it-over-http)
 - [Configuration](#configuration)
 - [Tools](#tools)
 - [Limits](#limits)
@@ -77,6 +78,8 @@ flowchart LR
 ```
 
 Your AI app starts beszelscope in the background and talks to it directly. beszelscope reads from your Beszel hub with a token for a dedicated read-only user. It never writes to the hub.
+
+An app that cannot start programs can reach `beszelscope http` over the network instead, with the same tools.
 
 ## Install
 
@@ -165,6 +168,50 @@ Most apps take a JSON entry like this one. Use the full path to the binary, beca
 - **On Linux and Windows**, add `"BESZELSCOPE_TOKEN": "<token>"` under `env`. The token then sits in that file in plain text, so keep the file private.
 - **Restart the app**, then try one of the [sample questions](#what-you-can-ask).
 
+## Run it over HTTP
+
+`beszelscope http` serves the same tools over MCP's Streamable HTTP transport, at the path `/mcp`. Use it for an AI app that connects to MCP servers by URL instead of starting them. Every caller must send a bearer token that you choose.
+
+1. **Make a caller token** of at least 32 printable ASCII characters with no spaces, for example with `openssl rand -hex 32`. This is separate from the hub token.
+2. **Start it** with the hub settings plus the HTTP ones:
+
+   ```sh
+   BESZELSCOPE_URL=https://beszel.example.com \
+   BESZELSCOPE_TOKEN=<hub token> \
+   BESZELSCOPE_HTTP_TOKEN=<caller token> \
+   BESZELSCOPE_HTTP_ADDR=127.0.0.1:8080 \
+   beszelscope http
+   ```
+
+3. **Point the app at it**: URL `http://127.0.0.1:8080/mcp`, header `Authorization: Bearer <caller token>`.
+
+It listens on `127.0.0.1:8080` unless you set `BESZELSCOPE_HTTP_ADDR`. It speaks plain HTTP and has one shared token with no rate limits, so keep it on one machine or a private network. Never expose it to the internet, even behind a TLS proxy. Anyone with the caller token can read everything the hub token can.
+
+### In a container <!-- omit from toc -->
+
+Each release from v0.3.0 publishes `ghcr.io/agrmohit/beszelscope` for linux/arm64 and linux/amd64, tagged `vX.Y.Z`, `X.Y`, `X` and `latest`. It holds the same attested binary as the release download, runs `beszelscope http` as a non-root user, and listens on port 8080 inside the container. Pass the hub and caller tokens as environment variables:
+
+```yaml
+# compose.yaml
+services:
+  beszelscope:
+    image: ghcr.io/agrmohit/beszelscope:v0.3.0
+    restart: unless-stopped
+    environment:
+      BESZELSCOPE_URL: https://beszel.example.com
+      BESZELSCOPE_TOKEN: ${BESZELSCOPE_TOKEN}
+      BESZELSCOPE_HTTP_TOKEN: ${BESZELSCOPE_HTTP_TOKEN}
+```
+
+The example publishes no port: reach it from containers on the same docker network. Publishing the port (`ports:`) on a server makes it reachable from the internet, and Docker's published ports bypass host firewalls such as ufw.
+
+Check that the image was built by this repo's release workflow:
+
+```sh
+gh attestation verify oci://ghcr.io/agrmohit/beszelscope:v0.3.0 -R agrmohit/beszelscope \
+  --signer-workflow agrmohit/beszelscope/.github/workflows/release.yml
+```
+
 ## Configuration
 
 All settings are environment variables.
@@ -175,12 +222,15 @@ All settings are environment variables.
 | `BESZELSCOPE_TOKEN` | The token, when it is not in the macOS Keychain. Setting both is an error. |
 | `BESZELSCOPE_ALLOW_INSECURE_HTTP` | `1` or `true` allows plain `http://` to a hub on another machine. `http://localhost` always works. |
 | `BESZELSCOPE_LOG_LEVEL` | `debug`, `info` (the default), `warn` or `error`. Logs go to stderr as JSON. |
+| `BESZELSCOPE_HTTP_ADDR` | `beszelscope http` only: the `host:port` to listen on. `127.0.0.1:8080` by default. |
+| `BESZELSCOPE_HTTP_TOKEN` | `beszelscope http` only, and required there: the bearer token callers must send: at least 32 printable ASCII characters, no spaces. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Turns on export of OpenTelemetry traces and logs over OTLP/HTTP. The other standard `OTEL_*` variables tune it but do not turn it on. |
 
 `beszelscope check` works on every system. The `token` commands manage the Keychain and exist only on macOS. None of them ever prints a token.
 
 | Command | What it does |
 | --- | --- |
+| `beszelscope http` | Serves the tools over HTTP; see [Run it over HTTP](#run-it-over-http). |
 | `beszelscope check` | Shows the hub, where the token comes from and when it expires, then checks both with the hub. |
 | `beszelscope token set` | macOS: stores the token for `BESZELSCOPE_URL`'s host, from a pipe or a prompt. One token per host name. |
 | `beszelscope token list` | macOS: lists the hubs that have a stored token. |
@@ -202,7 +252,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 - **Changing anything.** No pausing systems, adding systems or editing settings. beszelscope only reads, so an AI app cannot break your monitoring.
 - **Alerts.** Beszel alerts belong to the user who created them, so the read-only user cannot see yours. Problems come from what Beszel records anyway, such as a failed service or a failing drive.
-- **Running online.** beszelscope runs only as a local program that your AI app starts. There is no hosted mode, so it will not work from claude.ai in a browser or other web apps.
+- **Public hosting.** `beszelscope http` has one shared caller token, no user accounts, no OAuth sign-in and no TLS. It suits your own machine or private network, not the internet, so it will not work from claude.ai in a browser or other hosted web apps.
 - **Password login.** It signs in only with a user token, never with a username and password. Superuser tokens are refused.
 
 ### Worth knowing <!-- omit from toc -->

@@ -180,6 +180,20 @@ func TestRunErrors(t *testing.T) {
 			environ: []string{"BESZELSCOPE_URL=" + url},
 			store:   &fakeStore{tokens: map[string]string{"beszel.example.com": "abc"}}, wantErr: "config:",
 		},
+		{name: "http with an argument", args: []string{"http", "--port"}, wantErr: `http takes no arguments, got ["--port"]`},
+		{
+			name: "http without a caller token", args: []string{"http"},
+			environ: []string{"BESZELSCOPE_URL=" + url, "BESZELSCOPE_TOKEN=" + good}, wantErr: "BESZELSCOPE_HTTP_TOKEN is required",
+		},
+		{
+			name: "http with a bad address", args: []string{"http"},
+			environ: []string{"BESZELSCOPE_URL=" + url, "BESZELSCOPE_TOKEN=" + good, "BESZELSCOPE_HTTP_TOKEN=" + strings.Repeat("t", 32), "BESZELSCOPE_HTTP_ADDR=8080"},
+			wantErr: "BESZELSCOPE_HTTP_ADDR",
+		},
+		{
+			name: "http checks the hub settings too", args: []string{"http"},
+			environ: []string{"BESZELSCOPE_URL=" + url, "BESZELSCOPE_HTTP_TOKEN=" + strings.Repeat("t", 32)}, wantErr: "no token: add one",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
