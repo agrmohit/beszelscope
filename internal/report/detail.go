@@ -22,10 +22,11 @@ const (
 	SectionContainers Section = "containers"
 	SectionServices   Section = "services"
 	SectionUpdates    Section = "updates"
+	SectionGuests     Section = "guests" // Proxmox VMs and LXC; Beszel 0.22.0+
 )
 
 // Sections lists every section system_detail accepts.
-var Sections = []Section{SectionSummary, SectionCore, SectionNetwork, SectionDisk, SectionGPU, SectionContainers, SectionServices, SectionUpdates}
+var Sections = []Section{SectionSummary, SectionCore, SectionNetwork, SectionDisk, SectionGPU, SectionContainers, SectionServices, SectionUpdates, SectionGuests}
 
 // DetailInput is everything system_detail reads for one system, already
 // fetched. FleetInput carries the problem sources the summary needs; its
@@ -62,6 +63,7 @@ type DetailResult struct {
 	Containers *Containers     `json:"containers,omitempty"`
 	Services   *Services       `json:"services,omitempty"`
 	Updates    *UpdatesSection `json:"updates,omitempty"`
+	Guests     *Guests         `json:"guests,omitempty"`
 }
 
 // SystemRef names the system and how fresh its data is.
@@ -98,7 +100,14 @@ type Summary struct {
 	Battery       *Battery       `json:"battery,omitempty"`
 	Services      *ServiceCounts `json:"services,omitempty"`
 	Updates       *Updates       `json:"updates,omitempty"`
+	Guests        *GuestCounts   `json:"guests,omitempty"` // Proxmox VMs and LXC on this node
 	Problems      []Problem      `json:"problems,omitempty"`
+}
+
+// GuestCounts counts a Proxmox node's guests, templates left out.
+type GuestCounts struct {
+	Total   int `json:"total"`
+	Running int `json:"running"`
 }
 
 // ServiceCounts counts systemd units.
@@ -205,6 +214,10 @@ func Detail(in DetailInput, o DetailOptions) (DetailResult, error) {
 			out.Hints = appendNonEmpty(out.Hints, hint)
 		case SectionUpdates:
 			out.Updates = updates(in)
+		case SectionGuests:
+			var hint string
+			out.Guests, hint = guests(in, o)
+			out.Hints = appendNonEmpty(out.Hints, hint)
 		default:
 			return DetailResult{}, fmt.Errorf("unknown section %q; want one of %s", sec, joinNames(Sections))
 		}
@@ -224,6 +237,7 @@ func detailReadsFailed(in DetailInput, summary bool) []string {
 		failed = readFailed(failed, "systemd services", problemsMissing, in.Services.Err)
 		failed = readFailed(failed, "containers", problemsMissing, in.Containers.Err)
 		failed = readFailed(failed, "the latest sample", problemsMissing, in.Latest.Err)
+		failed = readFailed(failed, "Proxmox guests", problemsMissing, in.Guests.Err)
 	}
 	failed = readFailed(failed, "container history", "stopped containers may be missing", in.RecentContainers[s.ID].Err)
 	failed = readFailed(failed, "network monitors", rowsMissing, in.Monitors.Err)
@@ -253,6 +267,9 @@ func summary(in DetailInput, row Row) *Summary {
 	out.Battery = battery(i.Battery)
 	if len(i.Services) >= 2 {
 		out.Services = &ServiceCounts{Total: int(i.Services[0]), Failed: int(i.Services[1])}
+	}
+	if len(i.Proxmox) >= 2 {
+		out.Guests = &GuestCounts{Total: int(i.Proxmox[0]), Running: int(i.Proxmox[1])}
 	}
 	out.Updates = row.Updates
 	return out

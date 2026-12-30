@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,8 @@ const (
 	MetricGPU       MetricKind = "gpu"
 	MetricContainer MetricKind = "container"
 	MetricTopCtrs   MetricKind = "top_containers" // one server's containers ranked by a measure
+	MetricGuest     MetricKind = "guest"          // a Proxmox VM or LXC, by name or vmid; Beszel 0.22.0+
+	MetricTopGuests MetricKind = "top_guests"     // one node's Proxmox guests ranked by a measure
 	MetricMonitor   MetricKind = "monitor"
 )
 
@@ -78,7 +81,8 @@ var (
 // metricKinds lists every kind, in the order errors name them.
 var metricKinds = []MetricKind{
 	MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDisk, MetricInodes, MetricDiskIO,
-	MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU, MetricContainer, MetricTopCtrs, MetricMonitor,
+	MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU, MetricContainer, MetricTopCtrs,
+	MetricGuest, MetricTopGuests, MetricMonitor,
 }
 
 // Metric is one requested metric: a kind and an optional target.
@@ -96,6 +100,7 @@ const (
 	SourceStats Source = iota
 	SourceContainers
 	SourceMonitors
+	SourceGuests
 )
 
 // source is the collection metrics of kind k are read from.
@@ -105,6 +110,8 @@ func (k MetricKind) source() Source {
 		return SourceContainers
 	case MetricMonitor:
 		return SourceMonitors
+	case MetricGuest, MetricTopGuests:
+		return SourceGuests
 	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDisk, MetricInodes, MetricDiskIO,
 		MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU:
 		return SourceStats
@@ -127,13 +134,13 @@ func ParseMetrics(raw []string) ([]Metric, []Source, error) {
 			return nil, nil, fmt.Errorf("unknown metric %q; kinds are %s", r, joinNames(metricKinds))
 		}
 		switch kind {
-		case MetricContainer, MetricMonitor:
+		case MetricContainer, MetricGuest, MetricMonitor:
 			if target == "" {
 				return nil, nil, fmt.Errorf("metric %q needs a target, e.g. %s:<name>", r, kind)
 			}
-		case MetricTopCtrs:
+		case MetricTopCtrs, MetricTopGuests:
 			if !slices.Contains(topMeasures, target) {
-				return nil, nil, fmt.Errorf("metric %q needs a measure: top_containers:cpu, mem, net or disk_io", r)
+				return nil, nil, fmt.Errorf("metric %q needs a measure: %s:cpu, mem, net or disk_io", r, kind)
 			}
 		case MetricDisk, MetricInodes, MetricNet, MetricNetErrors, MetricTemp, MetricGPU:
 		case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad:
@@ -215,6 +222,7 @@ type SystemHistory struct {
 	Stats        Read[[]hub.SystemStats]
 	Containers   Read[[]hub.ContainerStats]
 	MonitorStats Read[[]hub.MonitorStats]
+	Guests       Read[[]hub.GuestStats]
 }
 
 // HistoryOptions picks the metrics and the point count.
@@ -366,8 +374,10 @@ func skeleton(m Metric) []line {
 		return []line{{unit: "celsius"}}
 	case MetricContainer:
 		return []line{{part: "cpu", unit: "pct"}, {part: "mem", unit: "bytes"}}
-	case MetricTopCtrs: // one line per ranked container; this one stands in when there are none
+	case MetricTopCtrs, MetricTopGuests: // one line per ranked one; this one stands in when there are none
 		return []line{{unit: topUnits[m.Target]}}
+	case MetricGuest:
+		return []line{{part: "cpu", unit: "pct"}, {part: "mem", unit: "bytes"}, {part: "net", unit: "bytes_per_s"}, {part: "disk_io", unit: "bytes_per_s"}}
 	case MetricMonitor:
 		return []line{{unit: "ms", peaks: true}}
 	}
@@ -400,6 +410,14 @@ func readLines(in HistoryInput, sh SystemHistory, m Metric, top int) (lines []li
 			return failed(err)
 		}
 		return statsLines(sh.Stats.Val, sh.System, m, lines, in.Window.Bucket)
+	case SourceGuests:
+		if err := sh.Guests.Err; err != nil {
+			return failed(err)
+		}
+		if m.Kind == MetricTopGuests {
+			return topGuestLines(sh.Guests.Val, m, lines, top)
+		}
+		return guestLines(sh.Guests.Val, sh.System, m, lines)
 	}
 	panic("readLines: unhandled source") // source covers every kind
 }
@@ -429,7 +447,7 @@ func targetNoun(k MetricKind) string {
 		return "temperature sensor"
 	case MetricGPU:
 		return "GPU"
-	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricTopCtrs, MetricMonitor:
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricTopCtrs, MetricGuest, MetricTopGuests, MetricMonitor:
 	}
 	return ""
 }
@@ -491,7 +509,7 @@ func targetNames(x hub.Stats, k MetricKind) []string {
 		return slices.Collect(maps.Keys(x.Temps))
 	case MetricGPU:
 		return slices.Collect(maps.Keys(x.GPU))
-	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricTopCtrs, MetricMonitor: // no named targets
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricTopCtrs, MetricGuest, MetricTopGuests, MetricMonitor: // no named targets
 	}
 	return nil
 }
@@ -587,7 +605,7 @@ func statValue(x hub.Stats, m Metric, i int) (v, hi float64, ok bool) {
 			ok = true
 		}
 		return v, 0, ok
-	case MetricContainer, MetricTopCtrs, MetricMonitor: // not in stats rows
+	case MetricContainer, MetricTopCtrs, MetricGuest, MetricTopGuests, MetricMonitor: // not in stats rows
 	}
 	return 0, 0, false
 }
@@ -638,6 +656,12 @@ func topContainerLines(rows []hub.ContainerStats, m Metric, lines []line, top in
 		}
 		return lines, "no containers in this window", nil
 	}
+	return rank(byName, top, "containers"), "", nil
+}
+
+// rank orders lines by their highest bucket, ties by name, keeps the top
+// ones, and notes on the first how many there were. byName is not empty.
+func rank(byName map[string]*line, top int, noun string) []line {
 	ranked := make([]line, 0, len(byName))
 	for _, l := range byName {
 		ranked = append(ranked, *l)
@@ -649,8 +673,66 @@ func topContainerLines(rows []hub.ContainerStats, m Metric, lines []line, top in
 		return cmp.Or(cmp.Compare(highest(b), highest(a)), strings.Compare(a.part, b.part))
 	})
 	kept := ranked[:min(top, len(ranked))]
-	kept[0].note = fmt.Sprintf("%d of %d containers, ranked by highest bucket", len(kept), len(ranked))
-	return kept, "", nil
+	kept[0].note = fmt.Sprintf("%d of %d %s, ranked by highest bucket", len(kept), len(ranked), noun)
+	return kept
+}
+
+// guestLines fills guest:<name or vmid>. Beszel stores running guests only,
+// so a guest that was stopped has gaps, not zeros.
+func guestLines(rows []hub.GuestStats, s hub.System, m Metric, lines []line) ([]line, string, error) {
+	valid := map[string]bool{}
+	for _, r := range rows {
+		for _, g := range r.Stats {
+			valid[g.Name], valid[strconv.Itoa(g.VMID)] = true, true
+		}
+	}
+	if note, err := targetCheck(s, m, "guest", len(rows), valid); note != "" || err != nil {
+		return lines, note, err
+	}
+	for _, r := range rows {
+		i := slices.IndexFunc(r.Stats, func(g hub.GuestStat) bool { return g.Name == m.Target || strconv.Itoa(g.VMID) == m.Target })
+		if i < 0 {
+			continue
+		}
+		for j, measure := range []string{"cpu", "mem", "net", "disk_io"} { // the skeleton's order
+			lines[j].samples = append(lines[j].samples, bucket{at: r.Created.Time, v: guestValue(r.Stats[i], measure)})
+		}
+	}
+	return lines, "", nil
+}
+
+// topGuestLines ranks one node's guests by the measure m.Target, like
+// topContainerLines.
+func topGuestLines(rows []hub.GuestStats, m Metric, lines []line, top int) ([]line, string, error) {
+	byName := map[string]*line{}
+	for _, r := range rows {
+		for _, g := range r.Stats {
+			l := byName[g.Name]
+			if l == nil {
+				l = &line{part: g.Name, unit: lines[0].unit}
+				byName[g.Name] = l
+			}
+			l.samples = append(l.samples, bucket{at: r.Created.Time, v: guestValue(g, m.Target)})
+		}
+	}
+	if len(byName) == 0 {
+		return lines, "no running Proxmox guests in this window; Beszel keeps history only for running guests, from agents with PROXMOX_TOKEN (Beszel 0.22.0+)", nil
+	}
+	return rank(byName, top, "guests"), "", nil
+}
+
+// guestValue is one guest's measure in one row: net is sent plus received,
+// disk_io read plus write.
+func guestValue(g hub.GuestStat, measure string) float64 {
+	switch measure {
+	case "mem":
+		return g.MemMB * mib
+	case "net":
+		return float64(g.Net[0] + g.Net[1])
+	case "disk_io":
+		return float64(g.DiskIO[0] + g.DiskIO[1])
+	}
+	return g.CPU
 }
 
 // topValue is one container's measure in one row, or false when the row

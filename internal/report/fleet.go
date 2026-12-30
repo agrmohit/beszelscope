@@ -33,6 +33,8 @@ const (
 	CodeContainerUnhealthy Code = "container_unhealthy"
 	CodeContainerCrashed   Code = "container_crashed"
 	CodeContainerGone      Code = "container_gone"
+	CodeGuestHAError       Code = "guest_ha_error"
+	CodeGuestDown          Code = "guest_down"
 	CodeSmartFailed        Code = "smart_failed"
 	CodeSmartWarning       Code = "smart_warning"
 	CodePoolDegraded       Code = "pool_degraded"
@@ -52,6 +54,8 @@ func (c Code) section() Section {
 		return SectionServices
 	case CodeContainerUnhealthy, CodeContainerCrashed, CodeContainerGone:
 		return SectionContainers
+	case CodeGuestHAError, CodeGuestDown:
+		return SectionGuests
 	case CodeSmartFailed, CodeSmartWarning, CodePoolDegraded:
 		return SectionDisk
 	case CodeNICErrors, CodeMonitorFailing, CodeCertExpired, CodeCertExpiring:
@@ -92,6 +96,7 @@ type FleetInput struct {
 	// few minutes, by ID; nil Val when there is none. Interface errors live
 	// only there.
 	LatestStats map[string]Read[*hub.SystemStats]
+	Guests      Read[[]hub.Guest] // Proxmox guests of every system
 }
 
 // FleetOptions narrows the result.
@@ -189,6 +194,7 @@ func Fleet(in FleetInput, o FleetOptions) FleetResult {
 	failed = readFailed(failed, "SMART devices", problemsMissing, in.Smart.Err)
 	failed = readFailed(failed, "storage pools", problemsMissing, in.Pools.Err)
 	failed = readFailed(failed, "network monitors", problemsMissing, in.Monitors.Err)
+	failed = readFailed(failed, "Proxmox guests", problemsMissing, in.Guests.Err)
 	for _, s := range in.Systems {
 		failed = readFailed(failed, "container history of "+s.Name, problemsMissing, in.RecentContainers[s.ID].Err)
 		failed = readFailed(failed, "the latest sample of "+s.Name, problemsMissing, in.LatestStats[s.ID].Err)
@@ -341,6 +347,11 @@ func structural(in FleetInput, s hub.System) []Problem {
 		}
 	}
 	items[CodeContainerGone] = goneContainers(in, s.ID)
+	for _, g := range in.Guests.Val {
+		if code := guestProblem(g); g.System == s.ID && code != "" && !guestStale(in.Now, g) {
+			add(code, g.Name)
+		}
+	}
 	for _, d := range in.Smart.Val {
 		if code := smartProblem(d); d.System == s.ID && code != "" {
 			add(code, deviceName(d))
@@ -377,7 +388,8 @@ func structural(in FleetInput, s hub.System) []Problem {
 
 	var p []Problem
 	for _, code := range []Code{
-		CodeServiceFailed, CodeContainerUnhealthy, CodeContainerCrashed, CodeContainerGone, CodeSmartFailed, CodeSmartWarning,
+		CodeServiceFailed, CodeContainerUnhealthy, CodeContainerCrashed, CodeContainerGone, CodeGuestHAError, CodeGuestDown,
+		CodeSmartFailed, CodeSmartWarning,
 		CodePoolDegraded, CodeNICErrors, CodeMonitorFailing, CodeCertExpired, CodeCertExpiring,
 	} {
 		if n := len(items[code]); n > 0 {

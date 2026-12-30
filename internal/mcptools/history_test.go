@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agrmohit/beszelscope/internal/hub"
 )
 
 func TestMetricHistoryErrors(t *testing.T) {
@@ -133,6 +135,43 @@ func TestMetricHistoryTopContainers(t *testing.T) {
 		if s := out.Series[i]; s.Metric != "top_containers:cpu" || s.Part == "" || s.MaxBucketAvg > out.Series[i-1].MaxBucketAvg {
 			t.Errorf("series %d out of order or unnamed: %s", i, b)
 		}
+	}
+}
+
+// TestMetricHistoryGuests: guest history comes from pve_stats, one read
+// per server, bounded like the other history reads.
+func TestMetricHistoryGuests(t *testing.T) {
+	h := fixtureHub(t)
+	bravo := h.systems[1].ID
+	h.guestStats = []hub.GuestStats{
+		{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-10 * time.Minute)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 2}, {VMID: 101, Name: "dns", CPU: 7}}},
+		{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-5 * time.Minute)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 4}}},
+		{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-2 * time.Hour)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 99}}}, // outside the window
+	}
+	args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{"guest:100", "top_guests:cpu"}, "window": "1h"}
+	res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
+	if res.IsError {
+		t.Fatalf("tool error: %s", text(res))
+	}
+	var out struct {
+		Series []struct {
+			Metric       string  `json:"metric"`
+			Part         string  `json:"part"`
+			MaxBucketAvg float64 `json:"max_bucket_avg"`
+		} `json:"series"`
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	var parts []string
+	for _, s := range out.Series {
+		parts = append(parts, fmt.Sprintf("%s/%s=%g", s.Metric, s.Part, s.MaxBucketAvg))
+	}
+	got := strings.Join(parts, " ")
+	want := "guest:100/cpu=4 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/dns=7 top_guests:cpu/web-vm=4"
+	if got != want || h.count("GuestStats") != 1 {
+		t.Errorf("got  %s(%d reads)\nwant %s", got, h.count("GuestStats"), want)
 	}
 }
 

@@ -28,12 +28,15 @@ func TestParseMetrics(t *testing.T) {
 		{name: "Beszel 0.22.0 kinds read stats", in: []string{"inodes", "inodes:/mnt", "tcp", "swap_io", "net_errors", "net_errors:eth0"}, sources: []Source{SourceStats}},
 		{name: "tcp takes no target", in: []string{"tcp:eth0"}, wantErr: `metric "tcp:eth0" takes no target`},
 		{name: "container ranking reads container history", in: []string{"top_containers:cpu", "top_containers:disk_io"}, sources: []Source{SourceContainers}},
+		{name: "guests read guest history", in: []string{"guest:web", "top_guests:mem"}, sources: []Source{SourceGuests}},
+		{name: "guest needs a target", in: []string{"guest"}, wantErr: `metric "guest" needs a target, e.g. guest:<name>`},
+		{name: "guest ranking needs a measure", in: []string{"top_guests:x"}, wantErr: `metric "top_guests:x" needs a measure: top_guests:cpu, mem, net or disk_io`},
 		{name: "container ranking needs a measure", in: []string{"top_containers"}, wantErr: `metric "top_containers" needs a measure: top_containers:cpu, mem, net or disk_io`},
 		{name: "container ranking by an unknown measure", in: []string{"top_containers:load"}, wantErr: `metric "top_containers:load" needs a measure: top_containers:cpu, mem, net or disk_io`},
 		{name: "swap_io takes no target", in: []string{"swap_io:x"}, wantErr: `metric "swap_io:x" takes no target`},
 		{name: "none", in: nil, wantErr: "want 1-6 metrics, got 0"},
 		{name: "seven", in: []string{"cpu", "mem", "swap", "load", "disk", "net", "gpu"}, wantErr: "want 1-6 metrics, got 7"},
-		{name: "unknown kind", in: []string{"cpu_temp"}, wantErr: `unknown metric "cpu_temp"; kinds are cpu, cpu_iowait, mem, swap, swap_io, disk, inodes, disk_io, net, net_errors, tcp, load, temp, gpu, container, top_containers, monitor`},
+		{name: "unknown kind", in: []string{"cpu_temp"}, wantErr: `unknown metric "cpu_temp"; kinds are cpu, cpu_iowait, mem, swap, swap_io, disk, inodes, disk_io, net, net_errors, tcp, load, temp, gpu, container, top_containers, guest, top_guests, monitor`},
 		{name: "container needs a target", in: []string{"container"}, wantErr: `metric "container" needs a target, e.g. container:<name>`},
 		{name: "monitor needs a target", in: []string{"monitor:"}, wantErr: `metric "monitor:" needs a target, e.g. monitor:<name>`},
 		{name: "cpu takes no target", in: []string{"cpu:0"}, wantErr: `metric "cpu:0" takes no target`},
@@ -408,6 +411,68 @@ func TestHistoryTopContainers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			in := HistoryInput{Now: now, Window: mustWindow("7d"), Systems: []SystemHistory{{System: up, Containers: ok(tt.rows)}}}
 			r, err := History(in, HistoryOptions{Metrics: metrics(t, tt.metric), Top: tt.top})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := series(t, r); got != tt.want {
+				t.Fatalf("got\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHistoryGuests(t *testing.T) {
+	up := upSystem()
+	rows := []hub.GuestStats{
+		{Created: ago(5 * time.Hour), Stats: []hub.GuestStat{
+			{VMID: 100, Name: "web", CPU: 2, MemMB: 1024, Net: [2]uint64{100, 200}, DiskIO: [2]uint64{10, 20}},
+			{VMID: 101, Name: "dns", CPU: 8, MemMB: 256},
+		}},
+		{Created: ago(3 * time.Hour), Stats: []hub.GuestStat{{VMID: 100, Name: "web", CPU: 4, MemMB: 2048, Net: [2]uint64{300, 100}}}},
+		{Created: ago(time.Hour), Stats: []hub.GuestStat{{VMID: 101, Name: "dns", CPU: 1, MemMB: 512}}},
+	}
+	tests := []struct {
+		name    string
+		metric  string
+		rows    []hub.GuestStats
+		want    string
+		wantErr string
+	}{
+		{
+			name: "one guest by name: cpu, mem in bytes, net and disk I/O as sums", metric: "guest:web", rows: rows,
+			want: `{"metric":"guest:web","part":"cpu","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:web","part":"mem","unit":"bytes","avg":1610612736,"min_bucket_avg":1073741824,"max_bucket_avg":2147483648,"high_ago_s":10800,"last":2147483648,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:web","part":"net","unit":"bytes_per_s","avg":350,"min_bucket_avg":300,"max_bucket_avg":400,"high_ago_s":10800,"last":400,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:web","part":"disk_io","unit":"bytes_per_s","avg":15,"min_bucket_avg":0,"max_bucket_avg":30,"high_ago_s":18000,"last":0,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "one guest by vmid", metric: "guest:101", rows: rows,
+			want: `{"metric":"guest:101","part":"cpu","unit":"pct","avg":4.5,"min_bucket_avg":1,"max_bucket_avg":8,"high_ago_s":18000,"last":1,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:101","part":"mem","unit":"bytes","avg":402653184,"min_bucket_avg":268435456,"max_bucket_avg":536870912,"high_ago_s":3600,"last":536870912,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:101","part":"net","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:101","part":"disk_io","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{name: "unknown guest lists the valid ones", metric: "guest:mail", rows: rows, wantErr: `web has no guest "mail" in this window; valid: 100, 101, dns, web`},
+		{
+			name: "top guests by cpu", metric: "top_guests:cpu", rows: rows,
+			want: `{"metric":"top_guests:cpu","part":"dns","unit":"pct","avg":4.5,"min_bucket_avg":1,"max_bucket_avg":8,"high_ago_s":18000,"last":1,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"2 of 2 guests, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_guests:cpu","part":"web","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "no running guest in the window", metric: "top_guests:mem", rows: []hub.GuestStats{},
+			want: `{"metric":"top_guests:mem","unit":"bytes","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no running Proxmox guests in this window; Beszel keeps history only for running guests, from agents with PROXMOX_TOKEN (Beszel 0.22.0+)"}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := HistoryInput{Now: now, Window: mustWindow("7d"), Systems: []SystemHistory{{System: up, Guests: ok(tt.rows)}}}
+			r, err := History(in, HistoryOptions{Metrics: metrics(t, tt.metric)})
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("err = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -602,6 +602,7 @@ func TestFleetGolden(t *testing.T) {
 		Smart:          ok(hubtest.Load[hub.SmartDevice](t, "hub/smart_devices.json")),
 		Pools:          ok(hubtest.Load[hub.ZfsPool](t, "handmade/zfs_pools.json")),
 		Monitors:       ok(hubtest.Load[hub.Monitor](t, "hub/network_monitors.json")),
+		Guests:         ok(hubtest.Load[hub.Guest](t, "handmade/pve_guests.json")),
 	}
 	in.LastSeen = fixtureLastSeen(t, in.Systems)
 	tests := []struct {
