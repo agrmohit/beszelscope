@@ -131,6 +131,13 @@ func network(in DetailInput) *Network {
 	slices.SortStableFunc(n.Monitors, func(a, b MonitorRow) int {
 		return problemsFirst(len(a.Problems), len(b.Problems), a.Target, b.Target)
 	})
+	if x.NICErrors == nil && len(n.Interfaces) > 0 {
+		why := "this host reports none"
+		if agentBefore022(in.System) {
+			why = "agents before 0.22.0 send none"
+		}
+		n.Absent = append(n.Absent, "interface errors: "+why)
+	}
 	if len(n.WiFiRSSIdBm) == 0 {
 		n.Absent = append(n.Absent, "wifi: no WiFi interface")
 	}

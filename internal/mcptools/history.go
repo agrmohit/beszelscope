@@ -21,7 +21,8 @@ const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub o
 	"Each value is a bucket's average of the resolution_s before it, and every *_ago_s is a bucket's end counted back from as_of, " +
 	"so a past window's first bucket can hold data from before the window. " +
 	"For each server and metric: the average, the lowest and highest bucket, the latest value, " +
-	"and coverage (the share of the window with data; gaps mean the server or agent was down). " +
+	"and coverage (the share of the window with data; a gap means no data: the server or agent was down, " +
+	"or the agent did not send that metric yet, and a note says which when it can tell). " +
 	"peak is a true per-minute maximum (cpu, mem, net, disk_io, monitor latency); " +
 	"max_bucket_avg is the highest bucket average, so a short spike can be averaged away; use a shorter window to see it. " +
 	"net and disk_io come as two series per direction, container:<name> as CPU and memory plus disk read and write where reported, " +
@@ -31,13 +32,14 @@ const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub o
 	`to answer "which container caused that spike"; pair it with until or ended_ago for a past spike. ` +
 	"guest:<vmid or name> is a Proxmox VM or LXC as cpu (a share of the whole host), mem, net and disk_io; " +
 	`top_guests ranks them like top_containers, with "name (vmid)" in part. ` +
-	"A metric target that does not exist returns an error listing the valid ones. " +
+	"A metric target that does not exist returns an error listing the valid ones; " +
+	"with several servers, it is a note on that server's series instead. " +
 	"points adds a series to plot."
 
 type historyIn struct {
 	Systems []string `json:"systems,omitempty" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
 	Tags    []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
-	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:mount], inodes[:mount], disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, top_containers:<cpu|mem|net|disk_io>, guest:<vmid or name>, top_guests:<cpu|mem|net|disk_io>, monitor:<target>. swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
+	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:name] and inodes[:name] (the root filesystem when no target or /, other names as system_detail disk shows them), disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, top_containers:<cpu|mem|net|disk_io>, guest:<vmid or name>, top_guests:<cpu|mem|net|disk_io>, monitor:<target>. swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
 	Window  string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
 	Until   string   `json:"until,omitempty" jsonschema:"End the window at this RFC3339 time, e.g. 2026-12-30T04:00:00+05:30, to look at the past; now when omitted. A past window may use coarser buckets than its name: window.note says so."`
 	// EndedAgo is the same end as a duration before now.

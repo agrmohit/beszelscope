@@ -151,6 +151,9 @@ func ParseMetrics(raw []string) ([]Metric, []Source, error) {
 		if slices.ContainsFunc(out, func(m Metric) bool { return m.Raw == r }) {
 			return nil, nil, fmt.Errorf("metric %q given twice", r)
 		}
+		if (kind == MetricDisk || kind == MetricInodes) && target == "/" {
+			target = "" // system_detail names the root filesystem "/"
+		}
 		out = append(out, Metric{Raw: r, Kind: kind, Target: target})
 		need[kind.source()] = true
 	}
@@ -337,7 +340,10 @@ func History(in HistoryInput, o HistoryOptions) (HistoryResult, error) {
 		for _, m := range o.Metrics {
 			lines, note, err := readLines(in, sh, m, cmp.Or(o.Top, DefaultTop))
 			if err != nil {
-				return HistoryResult{}, err
+				if len(in.Systems) == 1 {
+					return HistoryResult{}, err
+				}
+				lines, note = skeleton(m), err.Error() // the other servers' series still count
 			}
 			for _, l := range lines {
 				item := summarise(in, l)
@@ -441,8 +447,10 @@ func readLines(in HistoryInput, sh SystemHistory, m Metric, top int) (lines []li
 // no rows there is nothing to check against, so the series is just empty.
 func targetCheck(s hub.System, m Metric, what string, rows int, valid map[string]bool) (note string, err error) {
 	switch {
-	case m.Target == "" || valid[m.Target] || rows == 0:
+	case m.Target == "" || valid[m.Target]:
 		return "", nil
+	case rows == 0:
+		return fmt.Sprintf("no samples in this window, so %s %q could not be checked", what, m.Target), nil
 	case len(valid) == 0:
 		return "no " + what + " reported in this window", nil
 	default:
@@ -467,13 +475,41 @@ func targetNoun(k MetricKind) string {
 	return ""
 }
 
-// emptyNotes explain a stats series with rows but no samples.
-var emptyNotes = map[MetricKind]string{
-	MetricSwap:      "no swap on this server",
-	MetricInodes:    "no inode counts in this window; agents before 0.22.0 send none, and ZFS has no fixed count",
-	MetricTCP:       "no TCP counts in this window; only Linux agents 0.22.0+ count sockets",
-	MetricSwapIO:    "no swap I/O in this window; only Linux agents 0.22.0+ report it",
-	MetricNetErrors: "no interface error counts in this window; agents before 0.22.0 send none",
+// emptyNote explains a stats series with rows but no samples, or "".
+func emptyNote(k MetricKind, s hub.System) string {
+	old := agentBefore022(s)
+	switch k {
+	case MetricSwap:
+		return "no swap on this server"
+	case MetricInodes:
+		if old {
+			return "no inode counts in this window; agents before 0.22.0 send none"
+		}
+		return "no inode counts in this window; this filesystem reports none, as ZFS does"
+	case MetricNetErrors:
+		if old {
+			return "no interface error counts in this window; agents before 0.22.0 send none"
+		}
+		return "no interface error counts in this window; this host reports none"
+	case MetricTCP:
+		return "no TCP counts in this window; only Linux agents 0.22.0+ count sockets"
+	case MetricSwapIO:
+		return "no swap I/O in this window; only Linux agents 0.22.0+ report it"
+	case MetricCPU, MetricIOWait, MetricMem, MetricDisk, MetricDiskIO, MetricNet, MetricLoad, MetricTemp, MetricGPU,
+		MetricContainer, MetricTopCtrs, MetricGuest, MetricTopGuests, MetricMonitor:
+	}
+	return ""
+}
+
+// agentBefore022 reports an agent older than Beszel 0.22.0, which sends no
+// inode, TCP, swap I/O or interface error counts. An unknown version counts
+// as older.
+func agentBefore022(s hub.System) bool {
+	var major, minor int
+	if _, err := fmt.Sscanf(s.Info.AgentVersion, "%d.%d", &major, &minor); err != nil {
+		return true
+	}
+	return major == 0 && minor < 22
 }
 
 // statsLines fills a stats metric's lines. span is the window's bucket
@@ -500,15 +536,24 @@ func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line, sp
 			}
 		}
 	}
-	if note := emptyNotes[m.Kind]; note != "" && len(rows) > 0 && len(lines[0].samples) == 0 {
+	n := len(lines[0].samples)
+	if note := emptyNote(m.Kind, s); note != "" && len(rows) > 0 && n == 0 {
 		return lines, note, nil
 	}
-	if m.Kind == MetricNetErrors {
+	if m.Kind == MetricNetErrors && n > 0 {
 		for i := range lines {
 			perMinute(&lines[i], span)
 		}
 	}
+	if since022(m.Kind) && m.Target == "" && n > 0 && n < len(rows) { // a target's gaps are its own absence
+		return lines, fmt.Sprintf("only %d of %d buckets carry this metric; agents send it from 0.22.0, so the gap may be from before an upgrade", n, len(rows)), nil
+	}
 	return lines, "", nil
+}
+
+// since022 reports the stats kinds agents send from Beszel 0.22.0.
+func since022(k MetricKind) bool {
+	return k == MetricInodes || k == MetricTCP || k == MetricSwapIO || k == MetricNetErrors
 }
 
 // targetNames are the names a metric of kind k can target in one row.
@@ -627,17 +672,17 @@ func statValue(x hub.Stats, m Metric, i int) (v, hi float64, ok bool) {
 
 // nicCount is one row's interface errors (part 0, sent + received) or
 // discards (part 1), for one interface or summed over all. A row without
-// counts (an agent before 0.22.0) has no sample.
+// counts (an agent before 0.22.0), or without the target interface, has no
+// sample.
 func nicCount(nie map[string][4]uint64, target string, part int) (v, hi float64, ok bool) {
-	if nie == nil {
-		return 0, 0, false
+	if target != "" {
+		c, found := nie[target]
+		return float64(c[2*part] + c[2*part+1]), 0, found
 	}
-	for name, c := range nie {
-		if target == "" || name == target {
-			v += float64(c[2*part] + c[2*part+1])
-		}
+	for _, c := range nie {
+		v += float64(c[2*part] + c[2*part+1])
 	}
-	return v, 0, true
+	return v, 0, nie != nil
 }
 
 /*
