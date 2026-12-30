@@ -347,6 +347,41 @@ type Container struct {
 	Updatable bool    `json:"updatable"`
 }
 
+// ContainerState is a container's state, read from Docker's status text.
+type ContainerState string
+
+// The states Beszel tells apart.
+const (
+	ContainerRunning ContainerState = "running"
+	ContainerStopped ContainerState = "stopped"
+	ContainerCrashed ContainerState = "crashed"
+)
+
+/*
+State reads the container's state from its status text, by Beszel's rules
+(container.IsStoppedStatus and IsCrashedStatus at v0.22.0).
+
+Agents keep stopped containers only with DOCKER_STOPPED_CONTAINERS=true;
+older agents send running containers only, some without a status, so an
+empty status is running. Anything not starting with "Up", or paused, is
+stopped. Crashed is restarting, dead, or exited with a code other than 0
+(clean exit) or 143 (docker stop's SIGTERM); 137 is usually an OOM kill.
+*/
+func (c Container) State() ContainerState {
+	s := c.Status
+	switch {
+	case s == "" || strings.HasPrefix(s, "Up") && !strings.HasSuffix(s, "(Paused)"):
+		return ContainerRunning
+	case strings.HasPrefix(s, "Restarting"), strings.HasPrefix(s, "Dead"):
+		return ContainerCrashed
+	case strings.HasPrefix(s, "Exited ("):
+		if code, _, ok := strings.Cut(strings.TrimPrefix(s, "Exited ("), ")"); ok && code != "0" && code != "143" {
+			return ContainerCrashed
+		}
+	}
+	return ContainerStopped
+}
+
 // Service is a systemd unit.
 type Service struct {
 	System  string       `json:"system"`

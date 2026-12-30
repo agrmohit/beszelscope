@@ -273,7 +273,7 @@ func TestDetailContainers(t *testing.T) {
 		if problem {
 			health, problems = "unhealthy", `,"problems":["container_unhealthy"]`
 		}
-		return `{"name":"` + name + `","image":"` + name + `:1","status":"Up 2 hours","health":"` + health + `","cpu_pct":` +
+		return `{"name":"` + name + `","image":"` + name + `:1","status":"Up 2 hours","state":"running","health":"` + health + `","cpu_pct":` +
 			strconv.FormatFloat(cpu, 'f', -1, 64) + `,"mem_bytes":` + strconv.Itoa(memBytes) + `,"net_bytes_per_s":1500,"age_s":20` + problems + `}`
 	}
 	three := []hub.Container{ctr("a", 0.5, 100, nil), ctr("b", 2, 10, nil), ctr("c", 1, 50, nil)}
@@ -356,11 +356,49 @@ func TestDetailContainers(t *testing.T) {
 			name: "filter on image finds a container named otherwise", sys: up,
 			containers: []hub.Container{ctr("db", 1, 1, func(c *hub.Container) { c.Image = "postgres:18" }), ctr("web", 1, 1, nil)},
 			opts:       DetailOptions{Filter: "Postgres"},
-			want:       `{"hints":null,"section":{"counts":{"total":2,"shown":1,"truncated":false},"unhealthy":0,"rows":[{"name":"db","image":"postgres:18","status":"Up 2 hours","health":"healthy","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
+			want:       `{"hints":null,"section":{"counts":{"total":2,"shown":1,"truncated":false},"unhealthy":0,"rows":[{"name":"db","image":"postgres:18","status":"Up 2 hours","state":"running","health":"healthy","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
 		},
 		{
-			name: "filter matches nothing: hint says only running containers exist", sys: up, containers: three, opts: DetailOptions{Filter: "redis"},
-			want: `{"hints":["containers: no running container's name or image contains \"redis\"; Beszel lists only running containers"],"section":{"counts":{"total":3,"shown":0,"truncated":false},"unhealthy":0}}`,
+			name: "filter matches nothing: hint says when Beszel keeps stopped containers", sys: up, containers: three, opts: DetailOptions{Filter: "redis"},
+			want: `{"hints":["containers: no container's name or image contains \"redis\"; Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"],"section":{"counts":{"total":3,"shown":0,"truncated":false},"unhealthy":0}}`,
+		},
+		{
+			name: "kept stopped containers: crashed rows first, running before stopped, counts by state, stopped health ignored", sys: up,
+			containers: []hub.Container{
+				ctr("web", 1, 1, nil),
+				ctr("db", 0, 1, func(c *hub.Container) { c.Status, c.Health = "Exited (0) 3 hours ago", 3 }),
+				ctr("job", 0, 1, func(c *hub.Container) { c.Status = "Exited (1) 2 minutes ago" }),
+				ctr("idle", 0, 1, func(c *hub.Container) { c.Status = "Up 2 days (Paused)" }),
+				ctr("api", 0.5, 1, nil),
+			},
+			recent: map[string]Read[[]hub.ContainerStats]{
+				up.ID: ok([]hub.ContainerStats{{System: up.ID, Stats: []hub.ContainerStat{{Name: "db"}, {Name: "job"}}}}),
+			},
+			opts: DetailOptions{Sort: SortName},
+			want: `{"hints":null,"section":{"counts":{"total":5,"shown":5,"truncated":false},"unhealthy":0,"stopped":2,"crashed":1,"rows":[` +
+				`{"name":"job","image":"job:1","status":"Exited (1) 2 minutes ago","state":"crashed","health":"healthy","cpu_pct":0,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20,"problems":["container_crashed"]},` +
+				`{"name":"api","image":"api:1","status":"Up 2 hours","state":"running","health":"healthy","cpu_pct":0.5,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
+				`{"name":"web","image":"web:1","status":"Up 2 hours","state":"running","health":"healthy","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
+				`{"name":"db","image":"db:1","status":"Exited (0) 3 hours ago","state":"stopped","health":"unhealthy","cpu_pct":0,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
+				`{"name":"idle","image":"idle:1","status":"Up 2 days (Paused)","state":"stopped","health":"healthy","cpu_pct":0,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
+		},
+		{
+			name: "kept stopped containers: problems_only keeps crashed rows only", sys: up,
+			containers: []hub.Container{
+				ctr("web", 1, 1, nil),
+				ctr("job", 0, 1, func(c *hub.Container) { c.Status = "Dead" }),
+				ctr("db", 0, 1, func(c *hub.Container) { c.Status = "Created" }),
+			},
+			opts: DetailOptions{ProblemsOnly: true},
+			want: `{"hints":null,"section":{"counts":{"total":3,"shown":1,"truncated":false},"unhealthy":0,"stopped":1,"crashed":1,"rows":[` +
+				`{"name":"job","image":"job:1","status":"Dead","state":"crashed","health":"healthy","cpu_pct":0,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20,"problems":["container_crashed"]}]}}`,
+		},
+		{
+			name: "filter matching only a kept stopped container shows it, no hint", sys: up,
+			containers: []hub.Container{three[0], ctr("redis", 0, 1, func(c *hub.Container) { c.Status = "Exited (0) 1 hour ago" })},
+			opts:       DetailOptions{Filter: "redis"},
+			want: `{"hints":null,"section":{"counts":{"total":2,"shown":1,"truncated":false},"unhealthy":0,"stopped":1,"rows":[` +
+				`{"name":"redis","image":"redis:1","status":"Exited (0) 1 hour ago","state":"stopped","health":"healthy","cpu_pct":0,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
 		},
 		{
 			name: "filter matching only a stopped container: listed in gone, no hint", sys: up,
@@ -386,7 +424,7 @@ func TestDetailContainers(t *testing.T) {
 				"otherotherother": ok([]hub.ContainerStats{{System: "otherotherother", Stats: []hub.ContainerStat{{Name: "ghost"}}}}),
 			},
 			want: `{"hints":null,"section":{"counts":{"total":2,"shown":2,"truncated":false},"unhealthy":0,"rows":[` +
-				`{"name":"edge","image":"edge:1","status":"Up 2 hours","health":"healthy","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":180},` +
+				`{"name":"edge","image":"edge:1","status":"Up 2 hours","state":"running","health":"healthy","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":180},` +
 				row("a", 0.5, 104857600, false) + `],"gone":["backup","cron","stale"]}}`,
 		},
 		{
@@ -404,13 +442,13 @@ func TestDetailContainers(t *testing.T) {
 				ctr("x", 1, 1, func(c *hub.Container) { c.Health = 7 }),
 			},
 			want: `{"hints":null,"section":{"counts":{"total":3,"shown":3,"truncated":false},"unhealthy":0,"rows":[` +
-				`{"name":"n","image":"n:1","status":"Up 2 hours","health":"none","cpu_pct":3,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
-				`{"name":"s","image":"s:1","status":"Up 2 hours","health":"starting","cpu_pct":2,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
-				`{"name":"x","image":"x:1","status":"Up 2 hours","health":"unknown","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
+				`{"name":"n","image":"n:1","status":"Up 2 hours","state":"running","health":"none","cpu_pct":3,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
+				`{"name":"s","image":"s:1","status":"Up 2 hours","state":"running","health":"starting","cpu_pct":2,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20},` +
+				`{"name":"x","image":"x:1","status":"Up 2 hours","state":"running","health":"unknown","cpu_pct":1,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
 		},
 		{
-			name: "none running", sys: up, containers: []hub.Container{ctr("elsewhere", 1, 1, func(c *hub.Container) { c.System = "otherotherother" })},
-			want: `{"hints":null,"section":{"counts":{"total":0,"shown":0,"truncated":false},"unhealthy":0,"absent":["containers: none running; Beszel lists only running containers"]}}`,
+			name: "none reported", sys: up, containers: []hub.Container{ctr("elsewhere", 1, 1, func(c *hub.Container) { c.System = "otherotherother" })},
+			want: `{"hints":null,"section":{"counts":{"total":0,"shown":0,"truncated":false},"unhealthy":0,"absent":["containers: none reported; Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"]}}`,
 		},
 		{name: "down system", sys: down(), containers: three, want: `{"hints":null,"section":{"unavailable":"system is down, last seen 19m ago"}}`},
 		{name: "read failed", sys: up, readErr: errors.New("HTTP 503"), want: `{"hints":null,"section":{"unavailable":"could not read containers: HTTP 503"}}`},

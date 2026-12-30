@@ -65,21 +65,25 @@ type ListCounts struct {
 	Truncated bool `json:"truncated"` // limit cut rows
 }
 
-// Containers is Beszel's Containers tab: running containers only.
+// Containers is Beszel's Containers tab: running containers, and stopped
+// ones when the agent sets DOCKER_STOPPED_CONTAINERS=true.
 type Containers struct {
 	Unavailable string         `json:"unavailable,omitempty"`
 	Counts      *ListCounts    `json:"counts,omitempty"`
 	Unhealthy   *int           `json:"unhealthy,omitempty"`
+	Stopped     int            `json:"stopped,omitempty"`
+	Crashed     int            `json:"crashed,omitempty"`
 	Rows        []ContainerRow `json:"rows,omitempty"`
 	Gone        []string       `json:"gone,omitempty"` // stopped within the last hour
 	Absent      []string       `json:"absent,omitempty"`
 }
 
-// ContainerRow is one running container.
+// ContainerRow is one container.
 type ContainerRow struct {
 	Name         string   `json:"name"`
 	Image        string   `json:"image"`
 	Status       string   `json:"status"` // Docker's text, e.g. "Up 3 days"
+	State        string   `json:"state"`  // running, stopped or crashed; see hub.Container.State
 	Health       string   `json:"health"` // none, starting, healthy, unhealthy or unknown
 	CPUPct       *float64 `json:"cpu_pct,omitempty"`
 	MemBytes     uint64   `json:"mem_bytes"`
@@ -142,23 +146,32 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 		return &Containers{Unavailable: "could not read containers: " + err.Error()}, ""
 	}
 	var all []ContainerRow
-	unhealthy := 0
+	out := &Containers{Unhealthy: new(0)}
 	for _, c := range in.Containers.Val {
 		if c.System != in.System.ID || containerStale(in.Now, c) {
 			continue
 		}
+		state := c.State()
 		row := ContainerRow{
-			Name: c.Name, Image: c.Image, Status: c.Status, Health: c.Health.String(),
+			Name: c.Name, Image: c.Image, Status: c.Status, State: string(state), Health: c.Health.String(),
 			CPUPct: round(c.CPU, 2), MemBytes: uint64(c.MemoryMiB * mib), NetBytesPerS: uint64(c.NetBytes),
 			AgeS: ageS(in.Now, time.UnixMilli(c.Updated)),
 		}
-		if c.Health == hub.HealthUnhealthy {
-			row.Problems = []Code{CodeContainerUnhealthy}
-			unhealthy++
+		if code := containerProblem(c); code != "" {
+			row.Problems = []Code{code}
+		}
+		if slices.Contains(row.Problems, CodeContainerUnhealthy) {
+			*out.Unhealthy++
+		}
+		switch state {
+		case hub.ContainerStopped:
+			out.Stopped++
+		case hub.ContainerCrashed:
+			out.Crashed++
+		case hub.ContainerRunning:
 		}
 		all = append(all, row)
 	}
-	out := &Containers{Unhealthy: &unhealthy}
 	for _, g := range goneContainers(in.FleetInput, in.System.ID) {
 		if matches(g, o.Filter) {
 			out.Gone = append(out.Gone, g)
@@ -167,13 +180,14 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 	slices.Sort(out.Gone)
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "containers", func(r ContainerRow) listKey {
-		return listKey{r.Name, r.Image, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0}
+		return listKey{r.Name, r.Image, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.State != string(hub.ContainerRunning)}
 	})
+	const kept = "Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"
 	switch {
 	case len(all) == 0 && len(out.Gone) == 0:
-		out.Absent = []string{"containers: none running; Beszel lists only running containers"}
+		out.Absent = []string{"containers: none reported; " + kept}
 	case o.Filter != "" && len(out.Gone) == 0 && !slices.ContainsFunc(all, func(r ContainerRow) bool { return matches(r.Name, o.Filter) || matches(r.Image, o.Filter) }):
-		hint = fmt.Sprintf("containers: no running container's name or image contains %q; Beszel lists only running containers", o.Filter)
+		hint = fmt.Sprintf("containers: no container's name or image contains %q; %s", o.Filter, kept)
 	}
 	return out, hint
 }
@@ -207,7 +221,7 @@ func services(in DetailInput, o DetailOptions) (*Services, string) {
 	out := &Services{Failed: &failed}
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "services", func(r ServiceRow) listKey {
-		return listKey{r.Name, "", deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0}
+		return listKey{r.Name, "", deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, false}
 	})
 	if o.Filter != "" && !slices.ContainsFunc(all, func(r ServiceRow) bool { return matches(r.Name, o.Filter) }) {
 		hint = fmt.Sprintf("services: no unit name contains %q", o.Filter)
@@ -221,13 +235,14 @@ type listKey struct {
 	image    string // a container's image, which filter also matches
 	cpu, mem float64
 	problem  bool
+	stopped  bool // a stopped container, listed after the running ones
 }
 
 /*
 pick applies the list knobs to one section's rows.
 
 Filter (on name, or a container's image) and problems_only drop rows first. The rest are ordered problem rows
-first, then by sort (cpu and mem descending, name ascending, ties by name).
+first, then rows not stopped, then by sort (cpu and mem descending, name ascending, ties by name).
 The limit then cuts only rows without problems, so a problem is never hidden
 by the limit; when problem rows alone exceed it, all of them are kept.
 The hint names the knob to change when the limit cut rows.
@@ -256,7 +271,7 @@ func pick[T any](rows []T, o DetailOptions, what string, key func(T) listKey) ([
 		case SortCPU:
 			c = cmp.Compare(kb.cpu, ka.cpu)
 		}
-		return cmp.Or(trueFirst(ka.problem, kb.problem), c, strings.Compare(ka.name, kb.name))
+		return cmp.Or(trueFirst(ka.problem, kb.problem), trueFirst(kb.stopped, ka.stopped), c, strings.Compare(ka.name, kb.name))
 	})
 	limit := o.Limit
 	if limit <= 0 {
@@ -276,6 +291,21 @@ func pick[T any](rows []T, o DetailOptions, what string, key func(T) listKey) ([
 // filter matches everything.
 func matches(name, filter string) bool {
 	return strings.Contains(strings.ToLower(name), strings.ToLower(filter))
+}
+
+// containerProblem is the problem code for a container's row, or "". As in
+// Beszel's own counts, a stopped container's health is stale and ignored.
+func containerProblem(c hub.Container) Code {
+	switch c.State() {
+	case hub.ContainerCrashed:
+		return CodeContainerCrashed
+	case hub.ContainerRunning:
+		if c.Health == hub.HealthUnhealthy {
+			return CodeContainerUnhealthy
+		}
+	case hub.ContainerStopped:
+	}
+	return ""
 }
 
 // containerStale reports a container row the agent stopped reporting: the

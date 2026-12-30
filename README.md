@@ -242,7 +242,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 | Tool | What it answers |
 | --- | --- |
-| `fleet_status` | One line per system: status, CPU, memory, fullest disk, temperature, load and uptime. It flags problems such as a system down, failed services, unhealthy or stopped containers, failing drives, degraded storage pools, packet loss, expiring certificates and pending security updates. |
+| `fleet_status` | One line per system: status, CPU, memory, fullest disk, temperature, load and uptime. It flags problems such as a system down, failed services, unhealthy, crashed or vanished containers, failing drives, degraded storage pools, packet loss, expiring certificates and pending security updates. |
 | `system_detail` | Everything about one system, in the same sections as Beszel's own pages: summary, core (CPU, memory, sensors), network, disk, GPU, containers, services and updates. Long container and service lists can be filtered, sorted and capped. |
 | `metric_history` | Trends for up to five systems over the last hour, 12 hours, day, week or 30 days: average, low, high, latest value and how much of the period has data. |
 
@@ -259,7 +259,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 - **Token storage on macOS.** It uses Apple's `security` tool, so any program running as you can read the token without a prompt. That avoids password dialogs and code signing. The token can only read, but it can read everything the beszelscope user can see.
 - **Package updates.** They are reported only for systems whose Beszel agent runs directly on Linux, not in a container. beszelscope says when that is why a system has none.
-- **Containers.** Only running ones appear. Beszel forgets a stopped container within 10 minutes; beszelscope lists those that stopped in the last hour.
+- **Containers.** Stopped containers appear only when the agent sets `DOCKER_STOPPED_CONTAINERS=true`, each marked running, stopped or crashed. Otherwise Beszel forgets a stopped container within 10 minutes, and beszelscope lists those that stopped in the last hour.
 - **Short spikes.** They can hide in long periods. Beszel keeps true peaks for CPU, memory, total network traffic, disk activity and monitor latency. Other readings, such as temperature or a single network interface, are averaged over each time slot.
 
 ## Beszel version

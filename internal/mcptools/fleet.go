@@ -15,7 +15,7 @@ const fleetDescription = "Health of every server monitored by the Beszel hub, on
 	"Each row has status, CPU %, memory %, the fullest disk %, the hottest temperature sensor, load per CPU thread, " +
 	"network bytes per second, uptime, agent version and how old the data is. " +
 	"It also lists problems: down, paused or pending servers, stale data, failed systemd units, " +
-	"unhealthy or stopped containers, SMART and storage-pool faults, packet loss on network monitors, " +
+	"unhealthy, crashed or vanished containers, SMART and storage-pool faults, packet loss on network monitors, " +
 	"expiring certificates and pending security updates. Each problem names the system_detail section that explains it. " +
 	`Use it for questions about the whole fleet, like "how are my servers" or "is anything wrong"; ` +
 	"for one named server, call system_detail directly. " +

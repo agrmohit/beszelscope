@@ -24,20 +24,21 @@ const detailDescription = "Current detail for one server monitored by the Beszel
 	"disk has each filesystem's size in GiB, use and I/O, ZFS and btrfs pools, and SMART health per drive; " +
 	"for a down server it still shows the last SMART and pool results. " +
 	"gpu has each GPU's use, memory and power. " +
-	"containers has running containers with health, CPU, memory and network; Beszel drops a stopped container " +
+	"containers has containers with state (running, stopped or crashed), health, CPU, memory and network. " +
+	"Agents keep stopped containers only with DOCKER_STOPPED_CONTAINERS=true; otherwise Beszel drops a stopped container " +
 	"within 10 minutes, and containers that stopped in the last hour are listed in gone. " +
 	"services has systemd units with state, CPU and memory. " +
 	"updates has pending package updates with versions, security updates first; " +
 	"Beszel checks packages only on agents running natively on Linux. " +
 	"filter, problems_only, sort and limit shape the containers and services lists only; " +
-	"problem rows (unhealthy containers, failed units) always come first and are never cut, and hints say when rows were left out. " +
+	"problem rows (unhealthy or crashed containers, failed units) always come first and are never cut, and hints say when rows were left out. " +
 	"Values are the latest 60 s poll; for trends use metric_history."
 
 type detailIn struct {
 	System       string           `json:"system" jsonschema:"The server, by name or ID. Names are case-insensitive and a unique prefix works; an unknown or ambiguous name returns an error listing the valid ones."`
 	Sections     []report.Section `json:"sections,omitempty" jsonschema:"Sections to return; omit for summary only."`
 	Filter       string           `json:"filter,omitempty" jsonschema:"Keep containers whose name or image, and services whose name, contains this text, ignoring case."`
-	ProblemsOnly bool             `json:"problems_only,omitempty" jsonschema:"Keep only unhealthy containers and failed services."`
+	ProblemsOnly bool             `json:"problems_only,omitempty" jsonschema:"Keep only unhealthy or crashed containers and failed services."`
 	Sort         report.SortKey   `json:"sort,omitempty" jsonschema:"Order of containers and services after problem rows: cpu (highest first; when omitted), mem (highest first) or name."`
 	Limit        int              `json:"limit,omitempty" jsonschema:"Most containers and services rows to return besides problem rows; 25 when omitted."`
 }
