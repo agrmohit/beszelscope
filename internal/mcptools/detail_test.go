@@ -51,6 +51,34 @@ func TestSystemDetailMatchesReport(t *testing.T) {
 	}
 }
 
+// TestHubLastSeenSkipsRead: with Beszel 0.22.0's last-seen time on the
+// system, neither tool reads the newest stats row of a down server.
+func TestHubLastSeenSkipsRead(t *testing.T) {
+	tests := []struct {
+		name string
+		tool string
+		args map[string]any
+		want string
+	}{
+		{name: "fleet_status", tool: "fleet_status", want: `"last_seen_ago_s":10800`},
+		{name: "system_detail", tool: "system_detail", args: map[string]any{"system": "alpha", "sections": []any{"core"}}, want: "system is down, last seen 3h ago"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := fixtureHub(t)
+			h.systems[0].Info.LastSeen = captured.Add(-3 * time.Hour).Unix() // alpha, down
+			res := callTool(t, connect(t, h, nil).cs, tt.tool, tt.args, nil)
+			if res.IsError || !strings.Contains(text(res), tt.want) {
+				t.Errorf("IsError=%v text=%s; want it to contain %s", res.IsError, text(res), tt.want)
+			}
+			if h.called("LastStatsAt") {
+				t.Error("LastStatsAt was called")
+			}
+		})
+	}
+}
+
 func TestSystemDetailErrors(t *testing.T) {
 	tests := []struct {
 		name    string

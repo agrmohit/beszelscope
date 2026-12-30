@@ -83,7 +83,8 @@ type FleetInput struct {
 	// last hour, by system ID.
 	RecentContainers map[string]Read[[]hub.ContainerStats]
 	// LastSeen is when each system that is not up last sent data, by ID:
-	// its newest stats row. Zero means none in Beszel's 30-day retention; a
+	// its newest stats row, read only when the hub has no info.ls (before
+	// Beszel 0.22.0). Zero means none in Beszel's 30-day retention; a
 	// missing entry or failed read means unknown, and systems.updated stands in.
 	LastSeen map[string]Read[time.Time]
 }
@@ -290,6 +291,9 @@ func worstDisk(i hub.SystemInfo) (pct float64, name string) {
 // systems.updated is the fallback: Beszel bumps it on record rewrites, so it
 // can make a long-silent system look recently down.
 func (in FleetInput) lastSeen(s hub.System) (seen time.Time, none bool) {
+	if ls := s.Info.LastSeen; ls > 0 {
+		return time.Unix(ls, 0), false
+	}
 	r, ok := in.LastSeen[s.ID]
 	if !ok || r.Err != nil {
 		return s.Updated.Time, false
