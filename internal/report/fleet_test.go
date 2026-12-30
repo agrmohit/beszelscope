@@ -182,6 +182,38 @@ func TestFleetProblems(t *testing.T) {
 			want: []string{"web: container_gone(1)@containers: crashed"},
 		},
 		{
+			// DOCKER_STOPPED_CONTAINERS=true keeps stopped containers, with
+			// fresh rows and whatever health they last had.
+			name: "kept stopped containers: crashed is a problem, cleanly stopped is not, stopped health ignored",
+			in: FleetInput{
+				Systems: []hub.System{sys},
+				Containers: ok([]hub.Container{
+					{System: sys.ID, Name: "web", Status: "Up 1 hour", Health: 3, Updated: now.UnixMilli()},
+					{System: sys.ID, Name: "oom", Status: "Exited (137) 5 minutes ago", Updated: now.UnixMilli()},
+					{System: sys.ID, Name: "job", Status: "Restarting (1) 5 seconds ago", Health: 3, Updated: now.UnixMilli()},
+					{System: sys.ID, Name: "db", Status: "Exited (0) 3 hours ago", Health: 3, Updated: now.UnixMilli()},
+					{System: sys.ID, Name: "idle", Status: "Up 2 days (Paused)", Health: 3, Updated: now.UnixMilli()},
+					{System: sys.ID, Name: "stop", Status: "Exited (143) 1 hour ago", Updated: now.UnixMilli()},
+					{System: "other", Name: "far", Status: "Dead", Updated: now.UnixMilli()},
+				}),
+				RecentContainers: map[string]Read[[]hub.ContainerStats]{
+					sys.ID: ok([]hub.ContainerStats{{System: sys.ID, Stats: []hub.ContainerStat{{Name: "db"}, {Name: "oom"}, {Name: "removed"}}}}),
+				},
+			},
+			want: []string{
+				"web: container_unhealthy(1)@containers: web",
+				"web: container_crashed(2)@containers: job, oom",
+				"web: container_gone(1)@containers: removed",
+			},
+		},
+		{
+			name: "a stale crashed row is gone, not crashed",
+			in: FleetInput{Systems: []hub.System{sys}, Containers: ok([]hub.Container{
+				{System: sys.ID, Name: "oom", Status: "Exited (137) 5 minutes ago", Updated: now.Add(-4 * time.Minute).UnixMilli()},
+			})},
+			want: []string{"web: container_gone(1)@containers: oom"},
+		},
+		{
 			name: "smart failed and warning; model preferred",
 			in: FleetInput{Systems: []hub.System{sys}, Smart: ok([]hub.SmartDevice{
 				{System: sys.ID, Name: "/dev/sda", Model: "WDC A", State: "FAILED"},

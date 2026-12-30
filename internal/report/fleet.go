@@ -31,6 +31,7 @@ const (
 	CodeStale              Code = "stale"
 	CodeServiceFailed      Code = "service_failed"
 	CodeContainerUnhealthy Code = "container_unhealthy"
+	CodeContainerCrashed   Code = "container_crashed"
 	CodeContainerGone      Code = "container_gone"
 	CodeSmartFailed        Code = "smart_failed"
 	CodeSmartWarning       Code = "smart_warning"
@@ -48,7 +49,7 @@ func (c Code) section() Section {
 		return SectionSummary
 	case CodeServiceFailed:
 		return SectionServices
-	case CodeContainerUnhealthy, CodeContainerGone:
+	case CodeContainerUnhealthy, CodeContainerCrashed, CodeContainerGone:
 		return SectionContainers
 	case CodeSmartFailed, CodeSmartWarning, CodePoolDegraded:
 		return SectionDisk
@@ -320,8 +321,8 @@ func structural(in FleetInput, s hub.System) []Problem {
 		}
 	}
 	for _, c := range in.Containers.Val {
-		if c.System == s.ID && c.Health == hub.HealthUnhealthy && !containerStale(in.Now, c) {
-			add(CodeContainerUnhealthy, c.Name)
+		if code := containerProblem(c); c.System == s.ID && code != "" && !containerStale(in.Now, c) {
+			add(code, c.Name)
 		}
 	}
 	items[CodeContainerGone] = goneContainers(in, s.ID)
@@ -353,7 +354,7 @@ func structural(in FleetInput, s hub.System) []Problem {
 
 	var p []Problem
 	for _, code := range []Code{
-		CodeServiceFailed, CodeContainerUnhealthy, CodeContainerGone, CodeSmartFailed, CodeSmartWarning,
+		CodeServiceFailed, CodeContainerUnhealthy, CodeContainerCrashed, CodeContainerGone, CodeSmartFailed, CodeSmartWarning,
 		CodePoolDegraded, CodeMonitorFailing, CodeCertExpired, CodeCertExpiring,
 	} {
 		if n := len(items[code]); n > 0 {
