@@ -100,6 +100,12 @@ func TestDetailNetwork(t *testing.T) {
 			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"monitors":[{"name":"Status page","target":"https://a.example.com/","protocol":"http","ip_version":6,"accepted_status":"200-299,401","enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":0,"checked_ago_s":40},{"target":"https://b.example.com/","protocol":"http","ip_version":4,"enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":0,"checked_ago_s":40}],"absent":["wifi: no WiFi interface"]}`,
 		},
 		{
+			name: "a monitor the agent no longer updates: no problems, a note", sys: up, latest: sample(nil),
+			monitors: []hub.Monitor{mon("https://a.example.com/", func(m *hub.Monitor) { m.Loss1h, m.Updated = 100, ago(20*24*time.Hour) })},
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"monitors":[{"target":"https://a.example.com/","protocol":"http","enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":100,"checked_ago_s":1728000,` +
+				`"note":"not updated for 20d, so its numbers are old; a 0.22.0 hub sends a monitor with an IP version or accepted status codes only to 0.22.0 agents"}],"absent":["wifi: no WiFi interface"]}`,
+		},
+		{
 			name: "healthy monitor: ms latency, cert days, check age", sys: up, latest: sample(nil),
 			monitors: []hub.Monitor{mon("https://a.example.com/", func(m *hub.Monitor) { m.CertInfo = expires(60*24*time.Hour + time.Hour) })},
 			want:     `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"monitors":[{"target":"https://a.example.com/","protocol":"http","enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":0,"cert":{"days_left":60,"issuer":"WE1"},"checked_ago_s":40}],"absent":["wifi: no WiFi interface"]}`,

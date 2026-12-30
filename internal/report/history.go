@@ -863,31 +863,50 @@ func containerLines(rows []hub.ContainerStats, s hub.System, m Metric, lines []l
 	return lines, "", nil
 }
 
+// monitorLines fills monitor:<target or label>. One target may carry
+// several monitors (IPv4 and IPv6, or two ports): each gets its own line,
+// with its label in part.
 func monitorLines(in HistoryInput, sh SystemHistory, m Metric, lines []line) ([]line, string, error) {
 	s := sh.System
-	valid, ids := map[string]bool{}, map[string]bool{}
-	l := &lines[0]
+	valid := map[string]bool{}
+	var matched []hub.Monitor
 	for _, mon := range in.Monitors.Val {
-		if mon.System == s.ID {
-			valid[mon.Target] = true
-			if mon.Target == m.Target {
-				ids[mon.ID] = true
-				// Rows exist only for minutes with a probe.
-				if every := time.Duration(mon.Interval) * time.Second; every > in.Window.Bucket {
-					l.expected = max(1, int(in.Window.Span/every))
-				}
-			}
+		if mon.System != s.ID {
+			continue
+		}
+		valid[mon.Target], valid[monitorLabel(mon)] = true, true
+		if mon.Target == m.Target || monitorLabel(mon) == m.Target {
+			matched = append(matched, mon)
 		}
 	}
 	if len(valid) == 0 {
 		return lines, "no network monitors configured for this server", nil
 	}
-	if !valid[m.Target] {
+	if len(matched) == 0 {
 		return nil, "", fmt.Errorf("%s has no network monitor %q; valid: %s", s.Name, m.Target, keyList(valid))
 	}
+	slices.SortFunc(matched, func(a, b hub.Monitor) int { return strings.Compare(monitorLabel(a), monitorLabel(b)) })
+	lines = make([]line, len(matched))
+	for i, mon := range matched {
+		lines[i] = monitorLine(in.Window, sh.MonitorStats.Val, mon)
+		if len(matched) > 1 {
+			lines[i].part = monitorLabel(mon)
+		}
+	}
+	return lines, "", nil
+}
+
+// monitorLine is one monitor's latency, weighted by successful probes, and
+// its loss over every probe.
+func monitorLine(w Window, rows []hub.MonitorStats, mon hub.Monitor) line {
+	l := line{unit: "ms", peaks: true}
+	// Rows exist only for minutes with a probe.
+	if every := time.Duration(mon.Interval) * time.Second; every > w.Bucket {
+		l.expected = max(1, int(w.Span/every))
+	}
 	var resSum float64
-	for _, r := range sh.MonitorStats.Val {
-		if !ids[r.Monitor] || r.Total <= 0 {
+	for _, r := range rows {
+		if r.Monitor != mon.ID || r.Total <= 0 {
 			continue
 		}
 		l.rows++
@@ -902,9 +921,9 @@ func monitorLines(in HistoryInput, sh SystemHistory, m Metric, lines []line) ([]
 		l.avg = new(resSum / float64(l.success) / 1000)
 	}
 	if l.rows > 0 && l.success == 0 {
-		return lines, "every probe in this window failed", nil
+		l.note = "every probe in this window failed"
 	}
-	return lines, "", nil
+	return l
 }
 
 func summarise(in HistoryInput, l line) SeriesItem {

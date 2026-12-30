@@ -15,7 +15,7 @@ const fleetDescription = "Health of every server monitored by the Beszel hub, on
 	"Each row has status, Beszel tags, CPU %, memory %, the fullest disk %, the hottest temperature sensor, load per CPU thread, " +
 	"network bytes per second, uptime, agent version and how old the data is. " +
 	"It also lists problems: down, paused or pending servers, stale data, failed systemd units, " +
-	"unhealthy, crashed or vanished containers, Proxmox guests in an HA error or that HA wants running but are not, SMART and storage-pool faults, packet errors on a network interface, packet loss on network monitors, " +
+	"unhealthy, crashed or vanished containers, Proxmox guests in an HA error or that HA wants running but are not, SMART and storage-pool faults, packet errors on a network interface in the last sample, packet loss on network monitors in the last hour, " +
 	"expiring certificates and pending security updates. Each problem names the system_detail section that explains it. " +
 	`Use it for questions about the whole fleet, like "how are my servers" or "is anything wrong"; ` +
 	"for one named server, call system_detail directly. " +
