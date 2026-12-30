@@ -51,19 +51,20 @@ type fakeHub struct {
 
 	mu     sync.Mutex
 	calls  []string    // methods called, in any order
-	ranges []statsRead // SystemStats reads, in any order
+	ranges []statsRead // history reads, in any order
 }
 
-// statsRead is one SystemStats read's type and time range.
+// statsRead is one history read's method, type and time range.
 type statsRead struct {
+	method       string
 	t            hub.StatType
 	since, until time.Time
 }
 
-func (f *fakeHub) record(t hub.StatType, since, until time.Time) {
+func (f *fakeHub) record(method string, t hub.StatType, since, until time.Time) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.ranges = append(f.ranges, statsRead{t, since, until})
+	f.ranges = append(f.ranges, statsRead{method, t, since, until})
 }
 
 func (f *fakeHub) called(method string) bool { return f.count(method) > 0 }
@@ -154,7 +155,7 @@ func inRange(created, since, until time.Time) bool {
 
 // SystemStats returns the rows of systemID and type t created from since to until.
 func (f *fakeHub) SystemStats(_ context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.SystemStats, error) {
-	f.record(t, since, until)
+	f.record("SystemStats", t, since, until)
 	var out []hub.SystemStats
 	for _, r := range f.stats {
 		if r.System == systemID && r.Type == t && inRange(r.Created.Time, since, until) {
@@ -166,6 +167,7 @@ func (f *fakeHub) SystemStats(_ context.Context, systemID string, t hub.StatType
 
 // ContainerStats returns the rows of systemID and type t created from since to until.
 func (f *fakeHub) ContainerStats(_ context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.ContainerStats, error) {
+	f.record("ContainerStats", t, since, until)
 	var out []hub.ContainerStats
 	for _, r := range f.containerStats {
 		if r.System == systemID && r.Type == t && inRange(r.Created.Time, since, until) {
@@ -179,6 +181,7 @@ func (f *fakeHub) Guests(context.Context) ([]hub.Guest, error) { return reply(f,
 
 // GuestStats returns the rows of systemID and type t created from since to until.
 func (f *fakeHub) GuestStats(_ context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.GuestStats, error) {
+	f.record("GuestStats", t, since, until)
 	var out []hub.GuestStats
 	for _, r := range f.guestStats {
 		if r.System == systemID && r.Type == t && inRange(r.Created.Time, since, until) {
@@ -190,6 +193,7 @@ func (f *fakeHub) GuestStats(_ context.Context, systemID string, t hub.StatType,
 
 // MonitorStats returns the rows of systemID and type t created from since to until.
 func (f *fakeHub) MonitorStats(_ context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.MonitorStats, error) {
+	f.record("MonitorStats", t, since, until)
 	var out []hub.MonitorStats
 	for _, r := range f.monitorStats {
 		if r.System == systemID && r.Type == t && inRange(time.UnixMilli(r.Created), since, until) {

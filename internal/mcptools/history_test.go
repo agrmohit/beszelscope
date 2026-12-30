@@ -113,68 +113,111 @@ func TestMetricHistoryErrors(t *testing.T) {
 // TestMetricHistoryTopContainers: the ranking runs on recorded container
 // history and honours top.
 func TestMetricHistoryTopContainers(t *testing.T) {
-	h := fixtureHub(t)
-	args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{"top_containers:cpu"}, "window": "1h", "top": 3}
-	res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
-	if res.IsError {
-		t.Fatalf("tool error: %s", text(res))
+	tests := []struct {
+		name   string
+		system string
+		top    int // 0 leaves it out
+		want   int // series
+		note   string
+	}{
+		{name: "top 3", system: "bravo", top: 3, want: 3, note: "3 of "},
+		{name: "5 when omitted", system: "bravo", want: 5, note: "5 of "},
+		{name: "top 1", system: "bravo", top: 1, want: 1, note: "1 of "},
+		{name: "a server without container history", system: "alpha", want: 1, note: "no containers in this window"},
 	}
-	var out struct {
-		Series []struct {
-			Metric       string  `json:"metric"`
-			Part         string  `json:"part"`
-			MaxBucketAvg float64 `json:"max_bucket_avg"`
-			Note         string  `json:"note"`
-		} `json:"series"`
-	}
-	b, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(b, &out); err != nil {
-		t.Fatal(err)
-	}
-	if len(out.Series) != 3 || !strings.HasSuffix(out.Series[0].Note, "containers, ranked by highest bucket") || h.count("ContainerStats") != 1 {
-		t.Fatalf("want 3 ranked series and one read, got %s (%d reads)", b, h.count("ContainerStats"))
-	}
-	for i := 1; i < 3; i++ {
-		if s := out.Series[i]; s.Metric != "top_containers:cpu" || s.Part == "" || s.MaxBucketAvg > out.Series[i-1].MaxBucketAvg {
-			t.Errorf("series %d out of order or unnamed: %s", i, b)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := fixtureHub(t)
+			args := map[string]any{"systems": []any{tt.system}, "metrics": []any{"top_containers:cpu"}, "window": "1h"}
+			if tt.top > 0 {
+				args["top"] = tt.top
+			}
+			res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
+			if res.IsError {
+				t.Fatalf("tool error: %s", text(res))
+			}
+			var out struct {
+				Series []struct {
+					Metric       string  `json:"metric"`
+					Part         string  `json:"part"`
+					MaxBucketAvg float64 `json:"max_bucket_avg"`
+					Note         string  `json:"note"`
+				} `json:"series"`
+			}
+			b, _ := json.Marshal(res.StructuredContent)
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Series) != tt.want || !strings.HasPrefix(out.Series[0].Note, tt.note) || h.count("ContainerStats") != 1 {
+				t.Fatalf("want %d series noted %q and one read, got %s (%d reads)", tt.want, tt.note, b, h.count("ContainerStats"))
+			}
+			for i := 1; i < len(out.Series); i++ {
+				if s := out.Series[i]; s.Metric != "top_containers:cpu" || s.Part == "" || s.MaxBucketAvg > out.Series[i-1].MaxBucketAvg {
+					t.Errorf("series %d out of order or unnamed: %s", i, b)
+				}
+			}
+		})
 	}
 }
 
 // TestMetricHistoryGuests: guest history comes from pve_stats, one read
 // per server, bounded like the other history reads.
 func TestMetricHistoryGuests(t *testing.T) {
-	h := fixtureHub(t)
-	bravo := h.systems[1].ID
-	h.guestStats = []hub.GuestStats{
-		{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-10 * time.Minute)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 2}, {VMID: 101, Name: "dns", CPU: 7}}},
-		{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-5 * time.Minute)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 4}}},
-		{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-2 * time.Hour)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 99}}}, // outside the window
+	rows := func(bravo string) []hub.GuestStats {
+		return []hub.GuestStats{
+			{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-10 * time.Minute)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 2}, {VMID: 101, Name: "dns", CPU: 7}}},
+			{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-5 * time.Minute)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 4}}},
+			{System: bravo, Type: hub.Stat1m, Created: hub.Time{Time: captured.Add(-2 * time.Hour)}, Stats: []hub.GuestStat{{VMID: 100, Name: "web-vm", CPU: 99}}}, // outside the window
+		}
 	}
-	args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{"guest:100", "top_guests:cpu"}, "window": "1h"}
-	res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
-	if res.IsError {
-		t.Fatalf("tool error: %s", text(res))
+	tests := []struct {
+		name string
+		rows bool  // load the rows above
+		fail error // the GuestStats read fails
+		want string
+	}{
+		{
+			name: "one guest and the ranking, from one read", rows: true,
+			want: "guest:100/cpu=4 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/dns (101)=7 top_guests:cpu/web-vm (100)=4",
+		},
+		{name: "no guest history", want: "guest:100/cpu=0 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/=0"},
+		{name: "a failed read empties the series", rows: true, fail: errors.New("HTTP 503"), want: "guest:100/cpu=0 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/=0"},
 	}
-	var out struct {
-		Series []struct {
-			Metric       string  `json:"metric"`
-			Part         string  `json:"part"`
-			MaxBucketAvg float64 `json:"max_bucket_avg"`
-		} `json:"series"`
-	}
-	b, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(b, &out); err != nil {
-		t.Fatal(err)
-	}
-	var parts []string
-	for _, s := range out.Series {
-		parts = append(parts, fmt.Sprintf("%s/%s=%g", s.Metric, s.Part, s.MaxBucketAvg))
-	}
-	got := strings.Join(parts, " ")
-	want := "guest:100/cpu=4 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/dns (101)=7 top_guests:cpu/web-vm (100)=4"
-	if got != want || h.count("GuestStats") != 1 {
-		t.Errorf("got  %s(%d reads)\nwant %s", got, h.count("GuestStats"), want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := fixtureHub(t)
+			if tt.rows {
+				h.guestStats = rows(h.systems[1].ID)
+			}
+			if tt.fail != nil {
+				h.fail = map[string]error{"GuestStats": tt.fail}
+			}
+			args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{"guest:100", "top_guests:cpu"}, "window": "1h"}
+			res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
+			if res.IsError {
+				t.Fatalf("tool error: %s", text(res))
+			}
+			var out struct {
+				Series []struct {
+					Metric       string  `json:"metric"`
+					Part         string  `json:"part"`
+					MaxBucketAvg float64 `json:"max_bucket_avg"`
+				} `json:"series"`
+			}
+			b, _ := json.Marshal(res.StructuredContent)
+			if err := json.Unmarshal(b, &out); err != nil {
+				t.Fatal(err)
+			}
+			var parts []string
+			for _, s := range out.Series {
+				parts = append(parts, fmt.Sprintf("%s/%s=%g", s.Metric, s.Part, s.MaxBucketAvg))
+			}
+			if got := strings.Join(parts, " "); got != tt.want || h.count("GuestStats") != 1 {
+				t.Errorf("got  %s (%d reads)\nwant %s", got, h.count("GuestStats"), tt.want)
+			}
+		})
 	}
 }
 
@@ -217,6 +260,39 @@ func TestMetricHistoryPastWindow(t *testing.T) {
 			}
 			if got := fmt.Sprintf("%s %s %s %s", r.t, r.since.Sub(captured), until, windowBlock(t, res)); got != tt.want {
 				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestMetricHistoryPastWindowSources: every history source of a past window
+// is read with the same bounds, so no ranking or series counts rows from
+// after the window's end.
+func TestMetricHistoryPastWindowSources(t *testing.T) {
+	tests := []struct {
+		name   string
+		metric string
+		want   string // the read
+	}{
+		{name: "system stats", metric: "cpu", want: "SystemStats 10m -4h0m0s -3h0m0s"},
+		{name: "container stats", metric: "top_containers:cpu", want: "ContainerStats 10m -4h0m0s -3h0m0s"},
+		{name: "guest stats", metric: "guest:100", want: "GuestStats 10m -4h0m0s -3h0m0s"},
+		{name: "monitor stats", metric: "monitor:https://example.com/", want: "MonitorStats 10m -4h0m0s -3h0m0s"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := fixtureHub(t)
+			args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{tt.metric}, "window": "1h", "ended_ago": "3h"}
+			if res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil); res.IsError {
+				t.Fatalf("tool error: %s", text(res))
+			}
+			if len(h.ranges) != 1 {
+				t.Fatalf("want one read, got %+v", h.ranges)
+			}
+			r := h.ranges[0]
+			if got := fmt.Sprintf("%s %s %s %s", r.method, r.t, r.since.Sub(captured), r.until.Sub(captured)); got != tt.want {
+				t.Errorf("got %s, want %s", got, tt.want)
 			}
 		})
 	}

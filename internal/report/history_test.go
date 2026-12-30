@@ -847,17 +847,38 @@ func TestHistoryEnvelope(t *testing.T) {
 }
 
 func TestHistoryPastWindowRef(t *testing.T) {
-	w, err := PastWindow(mustWindow("1h"), now.Add(-3*time.Hour), now)
-	if err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name   string
+		window string
+		endAgo time.Duration // 0 is no end
+		want   string
+	}{
+		{name: "now: no end age or note", window: "1h", want: `{"span_s":3600,"resolution_s":60}`},
+		{
+			name: "3h ago: coarser buckets", window: "1h", endAgo: 3 * time.Hour,
+			want: `{"span_s":3600,"resolution_s":600,"end_ago_s":10800,"note":"Beszel keeps 1m data for 1h, so this past window uses 10m buckets"}`,
+		},
+		{name: "a past window as fine as its own", window: "30d", endAgo: time.Hour, want: `{"span_s":2588400,"resolution_s":28800,"end_ago_s":3600,"note":"Beszel keeps 30 days of history, so this window starts 30d ago"}`},
+		{name: "a future end: a note, no end age", window: "24h", endAgo: -time.Hour, want: `{"span_s":86400,"resolution_s":1200,"note":"until is in the future, so this window ends now"}`},
 	}
-	r, err := History(HistoryInput{Now: now, Window: w}, HistoryOptions{Metrics: metrics(t, "cpu")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"span_s":3600,"resolution_s":600,"end_ago_s":10800,"note":"Beszel keeps 1m data for 1h, so this past window uses 10m buckets"}`
-	if got := asJSON(t, r.Window); got != want {
-		t.Fatalf("got  %s\nwant %s", got, want)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var end time.Time
+			if tt.endAgo != 0 {
+				end = now.Add(-tt.endAgo)
+			}
+			w, err := PastWindow(mustWindow(tt.window), end, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := History(HistoryInput{Now: now, Window: w}, HistoryOptions{Metrics: metrics(t, "cpu")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := asJSON(t, r.Window); got != tt.want {
+				t.Fatalf("got  %s\nwant %s", got, tt.want)
+			}
+		})
 	}
 }
 

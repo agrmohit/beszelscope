@@ -1,0 +1,3 @@
+{"page":1,"perPage":1,"totalItems":1,"totalPages":1,"items":[
+{"system":"f00000000000004","type":"1m","created":"2026-10-30 22:41:00.000Z","stats":[{"i":100,"n":"web-vm","c":2.5,"m":512,"b":[100,200],"d":[300,400]}]}
+]}
