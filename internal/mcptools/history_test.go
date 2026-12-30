@@ -60,9 +60,12 @@ func TestMetricHistoryErrors(t *testing.T) {
 		{name: "ended_ago negative", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "-1h"}, wantErr: `ended_ago "-1h" is not a positive duration`},
 		{name: "ended_ago zero", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "0d"}, wantErr: `ended_ago "0d" is not a positive duration`},
 		{name: "ended_ago in bad days", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "1.5d"}, wantErr: `ended_ago "1.5d" is not a positive duration`},
+		{name: "ended_ago in days past retention", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "31d"}, wantErr: `ended_ago "31d" is more than 30 days`, unread: []string{"Systems"}},
+		{name: "ended_ago in days that overflow", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "213504d"}, wantErr: `ended_ago "213504d" is more than 30 days`, unread: []string{"Systems"}},
+		{name: "a short past window with an empty series", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "window": "1h", "ended_ago": "9d"}},
 		{
-			name: "a window ending past Beszel's retention", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "31d"},
-			wantErr: "this window ends 31d ago, but Beszel keeps 30 days of history", unread: []string{"Systems"},
+			name: "a window ending past Beszel's retention", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "744h"},
+			wantErr: "this window ends 31d ago, but Beszel keeps 30 days of history; end it less than 30d ago", unread: []string{"Systems"},
 		},
 		{name: "top above 20", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"top_containers:cpu"}, "top": 21}, wantErr: "top"},
 		{name: "top zero", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"top_containers:cpu"}, "top": 0}, wantErr: "top"},
@@ -192,8 +195,8 @@ func TestMetricHistoryPastWindow(t *testing.T) {
 			name: "until, any time zone", end: map[string]any{"until": captured.Add(-3 * time.Hour).In(time.FixedZone("IST", 19800)).Format(time.RFC3339)},
 			want: `10m -4h0m0s -3h0m0s {"end_ago_s":10800,"note":"Beszel keeps 1m data for 1h, so this past window uses 10m buckets","resolution_s":600,"span_s":3600}`,
 		},
-		{name: "a future until is now", end: map[string]any{"until": captured.Add(time.Hour).Format(time.RFC3339)}, want: `1m -1h0m0s open {"resolution_s":60,"span_s":3600}`},
-		{name: "whole days", end: map[string]any{"ended_ago": "2d"}, want: `120m -49h0m0s -48h0m0s {"end_ago_s":172800,"note":"Beszel keeps 1m data for 1h, so this past window uses 120m buckets","resolution_s":7200,"span_s":3600}`},
+		{name: "a future until is now", end: map[string]any{"until": captured.Add(time.Hour).Format(time.RFC3339)}, want: `1m -1h0m0s open {"note":"until is in the future, so this window ends now","resolution_s":60,"span_s":3600}`},
+		{name: "whole days", end: map[string]any{"ended_ago": "2d"}, want: `120m -50h0m0s -48h0m0s {"end_ago_s":172800,"note":"Beszel keeps 1m data for 1h, so this past window uses 120m buckets and covers the 2h before its end","resolution_s":7200,"span_s":7200}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

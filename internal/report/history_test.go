@@ -68,17 +68,23 @@ func TestPastWindow(t *testing.T) {
 		want   string        // type, span, end age, note; or the error
 	}{
 		{window: "1h", want: "1m 1h0m0s 0s "},
-		{window: "1h", endAgo: -time.Hour, want: "1m 1h0m0s 0s "}, // a future end is now
+		{window: "1h", endAgo: -time.Hour, want: "1m 1h0m0s 0s until is in the future, so this window ends now"},
 		{window: "1h", endAgo: 30 * time.Minute, want: "10m 1h0m0s 30m0s Beszel keeps 1m data for 1h, so this past window uses 10m buckets"},
 		{window: "1h", endAgo: 11 * time.Hour, want: "10m 1h0m0s 11h0m0s Beszel keeps 1m data for 1h, so this past window uses 10m buckets"},
 		{window: "1h", endAgo: 11*time.Hour + time.Second, want: "20m 1h0m0s 11h0m1s Beszel keeps 1m data for 1h, so this past window uses 20m buckets"},
 		{window: "12h", endAgo: 30 * time.Minute, want: "20m 12h0m0s 30m0s Beszel keeps 10m data for 12h, so this past window uses 20m buckets"},
 		{window: "24h", endAgo: time.Hour, want: "120m 24h0m0s 1h0m0s Beszel keeps 20m data for 24h, so this past window uses 120m buckets"},
 		{window: "7d", endAgo: 24 * time.Hour, want: "480m 168h0m0s 24h0m0s Beszel keeps 120m data for 7d, so this past window uses 480m buckets"},
+		// A bucket longer than the window widens it to one bucket, so it holds one row.
+		{window: "1h", endAgo: 23 * time.Hour, want: "20m 1h0m0s 23h0m0s Beszel keeps 1m data for 1h, so this past window uses 20m buckets"},
+		{window: "1h", endAgo: 23*time.Hour + time.Second, want: "120m 2h0m0s 23h0m1s Beszel keeps 1m data for 1h, so this past window uses 120m buckets and covers the 2h before its end"},
+		{window: "1h", endAgo: 8 * 24 * time.Hour, want: "480m 8h0m0s 192h0m0s Beszel keeps 1m data for 1h, so this past window uses 480m buckets and covers the 8h before its end"},
 		{window: "30d", endAgo: 24 * time.Hour, want: "480m 696h0m0s 24h0m0s Beszel keeps 30 days of history, so this window starts 30d ago"},
 		{window: "7d", endAgo: 25 * 24 * time.Hour, want: "480m 120h0m0s 600h0m0s Beszel keeps 30 days of history, so this window starts 30d ago"},
-		{window: "1h", endAgo: 30 * 24 * time.Hour, want: "error: this window ends 30d ago, but Beszel keeps 30 days of history"},
-		{window: "24h", endAgo: 40 * 24 * time.Hour, want: "error: this window ends 40d ago, but Beszel keeps 30 days of history"},
+		{window: "7d", endAgo: 30*24*time.Hour - 8*time.Hour, want: "480m 8h0m0s 712h0m0s Beszel keeps 30 days of history, so this window starts 30d ago"},
+		{window: "12h", endAgo: 30*24*time.Hour - time.Hour, want: "480m 8h0m0s 719h0m0s Beszel keeps 30 days of history, so this window covers the 8h before its end"},
+		{window: "1h", endAgo: 30 * 24 * time.Hour, want: "error: this window ends 30d ago, but Beszel keeps 30 days of history; end it less than 30d ago"},
+		{window: "24h", endAgo: 40 * 24 * time.Hour, want: "error: this window ends 40d ago, but Beszel keeps 30 days of history; end it less than 30d ago"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.window+" ending "+tt.endAgo.String()+" ago", func(t *testing.T) {

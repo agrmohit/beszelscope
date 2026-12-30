@@ -18,6 +18,8 @@ import (
 // Sent to the model as the tool description; rewording changes behaviour.
 const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub over the last 1h, 12h, 24h, 7d or 30d, " +
 	"or over such a window ending in the past (until or ended_ago, up to 30 days back; window.note says when it uses coarser buckets). " +
+	"Each value is a bucket's average of the resolution_s before it, and every *_ago_s is a bucket's end counted back from as_of, " +
+	"so a past window's first bucket can hold data from before the window. " +
 	"For each server and metric: the average, the lowest and highest bucket, the latest value, " +
 	"and coverage (the share of the window with data; gaps mean the server or agent was down). " +
 	"peak is a true per-minute maximum (cpu, mem, net, disk_io, monitor latency); " +
@@ -57,10 +59,17 @@ func windowEnd(until, endedAgo string, now time.Time) (time.Time, error) {
 		}
 		return t, nil
 	case endedAgo != "":
-		d, err := time.ParseDuration(endedAgo)
+		var d time.Duration
+		var err error
 		if days, ok := strings.CutSuffix(endedAgo, "d"); ok {
-			n, convErr := strconv.Atoi(days)
-			d, err = time.Duration(n)*24*time.Hour, convErr
+			var n int
+			n, err = strconv.Atoi(days)
+			if n > 30 { // also keeps n*24h from overflowing
+				return time.Time{}, fmt.Errorf("ended_ago %q is more than 30 days, and Beszel keeps 30 days of history", endedAgo)
+			}
+			d = time.Duration(n) * 24 * time.Hour
+		} else {
+			d, err = time.ParseDuration(endedAgo)
 		}
 		if err != nil || d <= 0 {
 			return time.Time{}, fmt.Errorf("ended_ago %q is not a positive duration such as 90m, 10h or 3d", endedAgo)
