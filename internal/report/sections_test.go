@@ -64,7 +64,15 @@ func TestDetailNetwork(t *testing.T) {
 				x.Interfaces = map[string][4]uint64{"eth0": {1, 2, 3, 4}, "wg0": {5, 6, 7, 8}}
 				x.NICErrors = map[string][4]uint64{"eth0": {3, 1, 0, 9}, "wg0": {}, "gone0": {1, 1, 1, 1}}
 			}),
-			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"interfaces":[{"name":"eth0","sent_bytes_per_s":1,"recv_bytes_per_s":2,"total_sent_bytes":3,"total_recv_bytes":4,"errors_sent":3,"errors_recv":1,"discards_recv":9},{"name":"wg0","sent_bytes_per_s":5,"recv_bytes_per_s":6,"total_sent_bytes":7,"total_recv_bytes":8}],"absent":["wifi: no WiFi interface","monitors: none configured for this server"]}`,
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"interfaces":[{"name":"eth0","sent_bytes_per_s":1,"recv_bytes_per_s":2,"total_sent_bytes":3,"total_recv_bytes":4,"errors_sent":3,"errors_recv":1,"discards_recv":9,"problems":["nic_errors"]},{"name":"wg0","sent_bytes_per_s":5,"recv_bytes_per_s":6,"total_sent_bytes":7,"total_recv_bytes":8}],"absent":["wifi: no WiFi interface","monitors: none configured for this server"]}`,
+		},
+		{
+			name: "an interface with errors comes first; discards alone are no problem", sys: up,
+			latest: sample(func(x *hub.Stats) {
+				x.Interfaces = map[string][4]uint64{"a0": {}, "b0": {}, "z0": {}}
+				x.NICErrors = map[string][4]uint64{"a0": {0, 0, 4, 4}, "z0": {0, 2, 0, 0}}
+			}),
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"interfaces":[{"name":"z0","sent_bytes_per_s":0,"recv_bytes_per_s":0,"total_sent_bytes":0,"total_recv_bytes":0,"errors_recv":2,"problems":["nic_errors"]},{"name":"a0","sent_bytes_per_s":0,"recv_bytes_per_s":0,"total_sent_bytes":0,"total_recv_bytes":0,"discards_sent":4,"discards_recv":4},{"name":"b0","sent_bytes_per_s":0,"recv_bytes_per_s":0,"total_sent_bytes":0,"total_recv_bytes":0}],"absent":["wifi: no WiFi interface","monitors: none configured for this server"]}`,
 		},
 		{
 			name: "wifi access point and Windows profile", latest: sample(func(x *hub.Stats) { x.WiFi = map[string]int8{"wlan0": -60, "Wi-Fi": -48, "en0": -52} }),

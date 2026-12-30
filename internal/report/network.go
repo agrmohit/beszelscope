@@ -38,6 +38,7 @@ type Interface struct {
 	ErrorsRecv   uint64 `json:"errors_recv,omitempty"`
 	DiscardsSent uint64 `json:"discards_sent,omitempty"`
 	DiscardsRecv uint64 `json:"discards_recv,omitempty"`
+	Problems     []Code `json:"problems,omitempty"`
 }
 
 // MonitorRow is one network monitor: a probe the agent runs to a target.
@@ -78,11 +79,18 @@ func network(in DetailInput) *Network {
 	}
 	for _, name := range slices.Sorted(maps.Keys(x.Interfaces)) {
 		v, e := x.Interfaces[name], x.NICErrors[name]
-		n.Interfaces = append(n.Interfaces, Interface{
+		row := Interface{
 			Name: name, SentBytesPerS: v[0], RecvBytesPerS: v[1], TotalSentBytes: v[2], TotalRecvBytes: v[3],
 			ErrorsSent: e[0], ErrorsRecv: e[1], DiscardsSent: e[2], DiscardsRecv: e[3],
-		})
+		}
+		if nicErrors(e) > 0 {
+			row.Problems = []Code{CodeNICErrors}
+		}
+		n.Interfaces = append(n.Interfaces, row)
 	}
+	slices.SortStableFunc(n.Interfaces, func(a, b Interface) int {
+		return problemsFirst(len(a.Problems), len(b.Problems), a.Name, b.Name)
+	})
 	for _, name := range slices.Sorted(maps.Keys(in.System.Info.WiFi)) {
 		w := in.System.Info.WiFi[name]
 		if w.AP {

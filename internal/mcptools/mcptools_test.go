@@ -447,6 +447,8 @@ func TestFleetStatusPartialFailure(t *testing.T) {
 		{method: "Monitors", warning: "could not read network monitors"},
 		// alpha is down, so its container history is never fetched.
 		{method: "ContainerStats", warning: "could not read container history of bravo", absent: "container history of alpha"},
+		// Up servers only: interface errors come from their latest sample.
+		{method: "SystemStats", warning: "could not read the latest sample of bravo, so related problems may be missing", absent: "latest sample of alpha"},
 		// Only alpha is down, so only its last data is read.
 		{method: "LastStatsAt", warning: "could not read last data of alpha, so its last-seen time is when its status last changed", absent: "last data of bravo"},
 	}

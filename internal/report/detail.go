@@ -166,7 +166,11 @@ func Detail(in DetailInput, o DetailOptions) (DetailResult, error) {
 		return DetailResult{}, fmt.Errorf("limit %d out of range 1-%d", o.Limit, MaxLimit)
 	}
 	s := in.System
-	row := buildRow(in.FleetInput, s)
+	fi := in.FleetInput
+	if fi.LatestStats == nil { // the summary's problems read the same sample as the sections
+		fi.LatestStats = map[string]Read[*hub.SystemStats]{s.ID: in.Latest}
+	}
+	row := buildRow(fi, s)
 	out := DetailResult{
 		AsOf:     in.Now.UTC().Truncate(time.Second),
 		System:   SystemRef{Name: s.Name, Status: s.Status, AgeS: row.AgeS, LastSeenAgoS: row.LastSeenAgoS},
@@ -219,6 +223,7 @@ func detailReadsFailed(in DetailInput, summary bool) []string {
 	if summary {
 		failed = readFailed(failed, "systemd services", problemsMissing, in.Services.Err)
 		failed = readFailed(failed, "containers", problemsMissing, in.Containers.Err)
+		failed = readFailed(failed, "the latest sample", problemsMissing, in.Latest.Err)
 	}
 	failed = readFailed(failed, "container history", "stopped containers may be missing", in.RecentContainers[s.ID].Err)
 	failed = readFailed(failed, "network monitors", rowsMissing, in.Monitors.Err)
