@@ -624,6 +624,17 @@ func TestLastSeen(t *testing.T) {
 		want     string // fleet row, then the detail core section
 	}{
 		{
+			// Beszel 0.22.0 stores when it last saved the system's data.
+			name: "the hub's last-seen time wins over a stats read and updated",
+			sys: func() hub.System {
+				s := sys
+				s.Info.LastSeen = now.Add(-3 * time.Hour).Unix()
+				return s
+			}(),
+			lastSeen: map[string]Read[time.Time]{sys.ID: {}}, // a read would say no data in 30 days
+			want:     `{"name":"web","status":"down","last_seen_ago_s":10800,"problems":[{"code":"status_down","detail":"down for 3h","section":"summary"}]} {"unavailable":"system is down, last seen 3h ago"}`,
+		},
+		{
 			name: "newest stats row wins over updated", sys: sys, lastSeen: map[string]Read[time.Time]{sys.ID: ok(now.Add(-58*time.Hour - 20*time.Minute))},
 			want: `{"name":"web","status":"down","last_seen_ago_s":210000,"problems":[{"code":"status_down","detail":"down for 2d 10h","section":"summary"}]} {"unavailable":"system is down, last seen 2d 10h ago"}`,
 		},

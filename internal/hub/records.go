@@ -225,6 +225,9 @@ type SystemInfo struct {
 	PackageUpdates []uint16            `json:"pu"`
 	RootDiskName   string              `json:"rdn"`
 	WiFi           map[string]WiFiInfo `json:"wf"` // by interface
+	// LastSeen is when the hub last saved data from the agent, Unix
+	// seconds; kept while down or paused. Beszel 0.22.0+, else 0.
+	LastSeen int64 `json:"ls"`
 }
 
 // WiFiInfo is a connected WiFi interface. Stats.WiFi carries its RSSI.
