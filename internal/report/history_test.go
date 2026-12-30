@@ -3,6 +3,7 @@ package report
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,10 +27,13 @@ func TestParseMetrics(t *testing.T) {
 		{name: "six is the cap", in: []string{"cpu", "mem", "swap", "load", "disk", "net"}, sources: []Source{SourceStats}},
 		{name: "Beszel 0.22.0 kinds read stats", in: []string{"inodes", "inodes:/mnt", "tcp", "swap_io", "net_errors", "net_errors:eth0"}, sources: []Source{SourceStats}},
 		{name: "tcp takes no target", in: []string{"tcp:eth0"}, wantErr: `metric "tcp:eth0" takes no target`},
+		{name: "container ranking reads container history", in: []string{"top_containers:cpu", "top_containers:disk_io"}, sources: []Source{SourceContainers}},
+		{name: "container ranking needs a measure", in: []string{"top_containers"}, wantErr: `metric "top_containers" needs a measure: top_containers:cpu, mem, net or disk_io`},
+		{name: "container ranking by an unknown measure", in: []string{"top_containers:load"}, wantErr: `metric "top_containers:load" needs a measure: top_containers:cpu, mem, net or disk_io`},
 		{name: "swap_io takes no target", in: []string{"swap_io:x"}, wantErr: `metric "swap_io:x" takes no target`},
 		{name: "none", in: nil, wantErr: "want 1-6 metrics, got 0"},
 		{name: "seven", in: []string{"cpu", "mem", "swap", "load", "disk", "net", "gpu"}, wantErr: "want 1-6 metrics, got 7"},
-		{name: "unknown kind", in: []string{"cpu_temp"}, wantErr: `unknown metric "cpu_temp"; kinds are cpu, cpu_iowait, mem, swap, swap_io, disk, inodes, disk_io, net, net_errors, tcp, load, temp, gpu, container, monitor`},
+		{name: "unknown kind", in: []string{"cpu_temp"}, wantErr: `unknown metric "cpu_temp"; kinds are cpu, cpu_iowait, mem, swap, swap_io, disk, inodes, disk_io, net, net_errors, tcp, load, temp, gpu, container, top_containers, monitor`},
 		{name: "container needs a target", in: []string{"container"}, wantErr: `metric "container" needs a target, e.g. container:<name>`},
 		{name: "monitor needs a target", in: []string{"monitor:"}, wantErr: `metric "monitor:" needs a target, e.g. monitor:<name>`},
 		{name: "cpu takes no target", in: []string{"cpu:0"}, wantErr: `metric "cpu:0" takes no target`},
@@ -325,6 +329,104 @@ func TestHistoryStats(t *testing.T) {
 			}
 			if got := series(t, r); got != tt.want {
 				t.Fatalf("got\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHistoryTopContainers(t *testing.T) {
+	up := upSystem()
+	rows := []hub.ContainerStats{
+		{Created: ago(5 * time.Hour), Stats: []hub.ContainerStat{
+			{Name: "web", CPU: 1, MemMiB: 10, Bandwidth: [2]uint64{100, 0}},
+			{Name: "db", CPU: 4, MemMiB: 100, DiskIO: &[2]uint64{10, 20}},
+			{Name: "cache", CPU: 0.5, MemMiB: 5},
+		}},
+		{Created: ago(3 * time.Hour), Stats: []hub.ContainerStat{
+			{Name: "web", CPU: 3, MemMiB: 30, Bandwidth: [2]uint64{300, 100}},
+			{Name: "cache", CPU: 9, MemMiB: 5},
+		}},
+		{Created: ago(time.Hour), Stats: []hub.ContainerStat{
+			{Name: "web", CPU: 2, MemMiB: 20, SentMB: 0.5}, // an agent before 0.18.3 sent MB/s
+			{Name: "db", CPU: 2, MemMiB: 50, DiskIO: &[2]uint64{30, 0}},
+		}},
+	}
+	tests := []struct {
+		name    string
+		metric  string
+		top     int
+		rows    []hub.ContainerStats
+		want    string
+		wantErr string
+	}{
+		{
+			name: "cpu, top 2: highest bucket first, the count noted on the first", metric: "top_containers:cpu", top: 2, rows: rows,
+			want: `{"metric":"top_containers:cpu","part":"cache","unit":"pct","avg":4.75,"min_bucket_avg":0.5,"max_bucket_avg":9,"high_ago_s":10800,"last":9,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"2 of 3 containers, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_containers:cpu","part":"db","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":18000,"last":2,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "mem, default top: every container, in bytes", metric: "top_containers:mem", rows: rows,
+			want: `{"metric":"top_containers:mem","part":"db","unit":"bytes","avg":78643200,"min_bucket_avg":52428800,"max_bucket_avg":104857600,"high_ago_s":18000,"last":52428800,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"3 of 3 containers, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_containers:mem","part":"web","unit":"bytes","avg":20971520,"min_bucket_avg":10485760,"max_bucket_avg":31457280,"high_ago_s":10800,"last":20971520,"last_ago_s":3600,"buckets":3,"expected_buckets":84,"coverage_pct":4}` + "\n" +
+				`{"metric":"top_containers:mem","part":"cache","unit":"bytes","avg":5242880,"min_bucket_avg":5242880,"max_bucket_avg":5242880,"high_ago_s":18000,"last":5242880,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "net is sent plus received; old MB/s converted", metric: "top_containers:net", top: 1, rows: rows,
+			want: `{"metric":"top_containers:net","part":"web","unit":"bytes_per_s","avg":174929.33,"min_bucket_avg":100,"max_bucket_avg":524288,"high_ago_s":3600,"last":524288,"last_ago_s":3600,"buckets":3,"expected_buckets":84,"coverage_pct":4,"note":"1 of 3 containers, ranked by highest bucket"}`,
+		},
+		{
+			name: "disk_io is read plus write; containers without readings are left out", metric: "top_containers:disk_io", rows: rows,
+			want: `{"metric":"top_containers:disk_io","part":"db","unit":"bytes_per_s","avg":30,"min_bucket_avg":30,"max_bucket_avg":30,"high_ago_s":18000,"last":30,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"1 of 1 containers, ranked by highest bucket"}`,
+		},
+		{
+			name: "no container reported disk I/O", metric: "top_containers:disk_io", rows: rows[1:2],
+			want: `{"metric":"top_containers:disk_io","unit":"bytes_per_s","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no container reported disk I/O in this window; agents before 0.22.0 send none"}`,
+		},
+		{
+			name: "rows without containers", metric: "top_containers:cpu", rows: []hub.ContainerStats{{Created: ago(time.Hour)}},
+			want: `{"metric":"top_containers:cpu","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no containers in this window"}`,
+		},
+		{
+			name: "default top is 5", metric: "top_containers:cpu",
+			rows: []hub.ContainerStats{{Created: ago(time.Hour), Stats: []hub.ContainerStat{
+				{Name: "a", CPU: 6}, {Name: "b", CPU: 5}, {Name: "c", CPU: 4}, {Name: "d", CPU: 3}, {Name: "e", CPU: 2}, {Name: "f", CPU: 1},
+			}}},
+			want: `{"metric":"top_containers:cpu","part":"a","unit":"pct","avg":6,"min_bucket_avg":6,"max_bucket_avg":6,"high_ago_s":3600,"last":6,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1,"note":"5 of 6 containers, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_containers:cpu","part":"b","unit":"pct","avg":5,"min_bucket_avg":5,"max_bucket_avg":5,"high_ago_s":3600,"last":5,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"top_containers:cpu","part":"c","unit":"pct","avg":4,"min_bucket_avg":4,"max_bucket_avg":4,"high_ago_s":3600,"last":4,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"top_containers:cpu","part":"d","unit":"pct","avg":3,"min_bucket_avg":3,"max_bucket_avg":3,"high_ago_s":3600,"last":3,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"top_containers:cpu","part":"e","unit":"pct","avg":2,"min_bucket_avg":2,"max_bucket_avg":2,"high_ago_s":3600,"last":2,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1}`,
+		},
+		{
+			name: "ties on the highest bucket order by name", metric: "top_containers:cpu",
+			rows: []hub.ContainerStats{{Created: ago(time.Hour), Stats: []hub.ContainerStat{{Name: "b", CPU: 1}, {Name: "a", CPU: 1}}}},
+			want: `{"metric":"top_containers:cpu","part":"a","unit":"pct","avg":1,"min_bucket_avg":1,"max_bucket_avg":1,"high_ago_s":3600,"last":1,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1,"note":"2 of 2 containers, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_containers:cpu","part":"b","unit":"pct","avg":1,"min_bucket_avg":1,"max_bucket_avg":1,"high_ago_s":3600,"last":1,"last_ago_s":3600,"buckets":1,"expected_buckets":84,"coverage_pct":1}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := HistoryInput{Now: now, Window: mustWindow("7d"), Systems: []SystemHistory{{System: up, Containers: ok(tt.rows)}}}
+			r, err := History(in, HistoryOptions{Metrics: metrics(t, tt.metric), Top: tt.top})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := series(t, r); got != tt.want {
+				t.Fatalf("got\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHistoryTopBounds(t *testing.T) {
+	for _, tt := range []struct {
+		top     int
+		wantErr string
+	}{{top: -1, wantErr: "top -1 out of range 1-20"}, {top: 21, wantErr: "top 21 out of range 1-20"}, {top: 20}, {top: 1}, {top: 0}} {
+		t.Run(strconv.Itoa(tt.top), func(t *testing.T) {
+			_, err := History(HistoryInput{Now: now, Window: mustWindow("1h")}, HistoryOptions{Metrics: metrics(t, "top_containers:cpu"), Top: tt.top})
+			if got := fmt.Sprint(err); (tt.wantErr == "" && err != nil) || (tt.wantErr != "" && got != tt.wantErr) {
+				t.Errorf("err = %v, want %q", err, tt.wantErr)
 			}
 		})
 	}

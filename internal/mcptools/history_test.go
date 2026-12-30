@@ -62,6 +62,8 @@ func TestMetricHistoryErrors(t *testing.T) {
 			name: "a window ending past Beszel's retention", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "31d"},
 			wantErr: "this window ends 31d ago, but Beszel keeps 30 days of history", unread: []string{"Systems"},
 		},
+		{name: "top above 20", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"top_containers:cpu"}, "top": 21}, wantErr: "top"},
+		{name: "top zero", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"top_containers:cpu"}, "top": 0}, wantErr: "top"},
 		{name: "neither systems nor tags", args: map[string]any{"metrics": []any{"cpu"}}, wantErr: "name 1-5 servers in systems, or pick them by tags", unread: []string{"Systems"}},
 		{name: "unknown tag", args: map[string]any{"tags": []any{"db"}, "metrics": []any{"cpu"}}, wantErr: `no system has tag "db"; known tags: home, laptop, Prod, vps`},
 		{name: "systems and tags match nothing", args: map[string]any{"systems": []any{"charlie"}, "tags": []any{"vps"}, "metrics": []any{"cpu"}}, wantErr: "no server matches both systems and tags"},
@@ -100,6 +102,37 @@ func TestMetricHistoryErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMetricHistoryTopContainers: the ranking runs on recorded container
+// history and honours top.
+func TestMetricHistoryTopContainers(t *testing.T) {
+	h := fixtureHub(t)
+	args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{"top_containers:cpu"}, "window": "1h", "top": 3}
+	res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
+	if res.IsError {
+		t.Fatalf("tool error: %s", text(res))
+	}
+	var out struct {
+		Series []struct {
+			Metric       string  `json:"metric"`
+			Part         string  `json:"part"`
+			MaxBucketAvg float64 `json:"max_bucket_avg"`
+			Note         string  `json:"note"`
+		} `json:"series"`
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Series) != 3 || !strings.HasSuffix(out.Series[0].Note, "containers, ranked by highest bucket") || h.count("ContainerStats") != 1 {
+		t.Fatalf("want 3 ranked series and one read, got %s (%d reads)", b, h.count("ContainerStats"))
+	}
+	for i := 1; i < 3; i++ {
+		if s := out.Series[i]; s.Metric != "top_containers:cpu" || s.Part == "" || s.MaxBucketAvg > out.Series[i-1].MaxBucketAvg {
+			t.Errorf("series %d out of order or unnamed: %s", i, b)
+		}
 	}
 }
 
