@@ -27,13 +27,14 @@ const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub o
 	"net_errors as errors and discards per minute with count, the events in the whole window. " +
 	"top_containers:<cpu|mem|net|disk_io> ranks a server's containers by their highest bucket, one series each, " +
 	`to answer "which container caused that spike"; pair it with until or ended_ago for a past spike. ` +
+	"guest:<name or vmid> is a Proxmox VM or LXC as cpu, mem, net and disk_io; top_guests ranks them like top_containers. " +
 	"A metric target that does not exist returns an error listing the valid ones. " +
 	"points adds a series to plot."
 
 type historyIn struct {
 	Systems []string `json:"systems,omitempty" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
 	Tags    []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
-	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:mount], inodes[:mount], disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, top_containers:<cpu|mem|net|disk_io>, monitor:<target>. swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
+	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:mount], inodes[:mount], disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, top_containers:<cpu|mem|net|disk_io>, guest:<name or vmid>, top_guests:<cpu|mem|net|disk_io>, monitor:<target>. swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
 	Window  string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
 	Until   string   `json:"until,omitempty" jsonschema:"End the window at this RFC3339 time, e.g. 2026-12-30T04:00:00+05:30, to look at the past; now when omitted. A past window may use coarser buckets than its name: window.note says so."`
 	// EndedAgo is the same end as a duration before now.
@@ -159,6 +160,10 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 			case report.SourceMonitors:
 				read(ctx, &fe, &sh.MonitorStats, func(ctx context.Context) ([]hub.MonitorStats, error) {
 					return t.d.Hub.MonitorStats(ctx, s.ID, w.Type, since, until)
+				})
+			case report.SourceGuests:
+				read(ctx, &fe, &sh.Guests, func(ctx context.Context) ([]hub.GuestStats, error) {
+					return t.d.Hub.GuestStats(ctx, s.ID, w.Type, since, until)
 				})
 			}
 		}

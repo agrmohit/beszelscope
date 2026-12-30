@@ -153,6 +153,12 @@ func TestDecodesFixtures(t *testing.T) {
 				t.Errorf("got %d pools, err %v: %+v", len(r), err, r)
 			}
 		}},
+		{"proxmox guests", "handmade/pve_guests.json", func(t *testing.T, c *Client, want int) {
+			r, err := c.Guests(t.Context())
+			if err != nil || len(r) != want || r[1].Type != "lxc" || r[1].HAState != "started" || r[1].Disk == 0 || r[0].NetRecv == 0 || r[2].Updated == 0 {
+				t.Errorf("got %d guests, err %v: %+v", len(r), err, r)
+			}
+		}},
 		{"package updates", "hub/package_updates_bravo.json", func(t *testing.T, c *Client, _ int) {
 			p, err := c.PackageUpdates(t.Context(), bravoID)
 			if err != nil || p.Packages == nil {
@@ -355,6 +361,30 @@ func scripted(t *testing.T, steps []step, hits *atomic.Int32) http.HandlerFunc {
 		}
 		w.WriteHeader(s.status)
 		_, _ = w.Write([]byte(s.body))
+	}
+}
+
+// TestGuestsOnAnOlderHub: before Beszel 0.22.0 the Proxmox collections do
+// not exist and the hub answers 404; that means no guests, not a failure.
+func TestGuestsOnAnOlderHub(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		wantErr bool
+	}{
+		{name: "404 is no guests", status: 404},
+		{name: "500 is still an error", status: 500, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c := newClient(t, scripted(t, []step{{status: tt.status}, {status: tt.status}}, new(atomic.Int32)))
+			g, err := c.Guests(t.Context())
+			s, err2 := c.GuestStats(t.Context(), "f00000000000004", Stat1m, time.Now(), time.Time{})
+			if (err != nil) != tt.wantErr || (err2 != nil) != tt.wantErr || len(g) != 0 || len(s) != 0 {
+				t.Errorf("Guests = %v, %v; GuestStats = %v, %v; want empty and error %v", g, err, s, err2, tt.wantErr)
+			}
+		})
 	}
 }
 

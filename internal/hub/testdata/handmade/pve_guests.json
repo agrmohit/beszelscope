@@ -1,0 +1,5 @@
+{"page":1,"perPage":3,"items":[
+{"system":"f00000000000004","vmid":100,"name":"web-vm","type":"qemu","status":"running","cpu":3.25,"maxcpu":2,"mem":2147483648,"maxmem":4294967296,"disk":0,"maxdisk":34359738368,"netSent":12000,"netRecv":48000,"diskRead":4096,"diskWrite":65536,"uptime":86400,"tags":"","hastate":"","updated":1793400110480},
+{"system":"f00000000000004","vmid":101,"name":"dns","type":"lxc","status":"running","cpu":0.5,"maxcpu":1,"mem":134217728,"maxmem":536870912,"disk":1073741824,"maxdisk":8589934592,"netSent":800,"netRecv":1200,"diskRead":0,"diskWrite":1024,"uptime":172800,"tags":"infra;dns","hastate":"started","updated":1793400110480},
+{"system":"f00000000000004","vmid":102,"name":"old-vm","type":"qemu","status":"stopped","cpu":0,"maxcpu":2,"mem":0,"maxmem":2147483648,"disk":0,"maxdisk":17179869184,"netSent":0,"netRecv":0,"diskRead":0,"diskWrite":0,"uptime":0,"tags":"","hastate":"","updated":1793400110480}
+]}

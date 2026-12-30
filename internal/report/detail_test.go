@@ -24,6 +24,7 @@ func TestDetailGolden(t *testing.T) {
 		Smart:          ok(hubtest.Load[hub.SmartDevice](t, "hub/smart_devices.json")),
 		Pools:          ok(hubtest.Load[hub.ZfsPool](t, "handmade/zfs_pools.json")),
 		Monitors:       ok(hubtest.Load[hub.Monitor](t, "hub/network_monitors.json")),
+		Guests:         ok(hubtest.Load[hub.Guest](t, "handmade/pve_guests.json")),
 	}
 	fleet.LastSeen = fixtureLastSeen(t, fleet.Systems)
 	details := hubtest.Load[hub.SystemDetails](t, "hub/system_details.json")
@@ -138,7 +139,7 @@ func TestDetailEnvelope(t *testing.T) {
 			name: "matching hub version does not warn", sys: up, hub: "0.21.1", sections: []Section{SectionCore},
 			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","swap I/O: not reported by this host","tcp: not reported by this host","temperatures: not reported by this host"]}}`,
 		},
-		{name: "unknown section", sys: up, sections: []Section{"alerts"}, wantErr: `unknown section "alerts"; want one of summary, core, network, disk, gpu, containers, services, updates`},
+		{name: "unknown section", sys: up, sections: []Section{"alerts"}, wantErr: `unknown section "alerts"; want one of summary, core, network, disk, gpu, containers, services, updates, guests`},
 		{name: "unknown sort", sys: up, sort: "size", wantErr: `unknown sort "size"; want one of cpu, mem, name`},
 		{name: "negative limit", sys: up, limit: -1, wantErr: "limit -1 out of range 1-200"},
 		{name: "limit past the cap", sys: up, limit: 201, wantErr: "limit 201 out of range 1-200"},

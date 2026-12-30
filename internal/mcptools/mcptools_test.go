@@ -43,6 +43,8 @@ type fakeHub struct {
 	stats          []hub.SystemStats // every type; latest rows plus bravo's history
 	containerStats []hub.ContainerStats
 	monitorStats   []hub.MonitorStats
+	guests         []hub.Guest
+	guestStats     []hub.GuestStats
 	packages       map[string]hub.PackageUpdates // by system ID; the captured fixture is empty
 	fail           map[string]error
 	panicOn        string
@@ -173,6 +175,19 @@ func (f *fakeHub) ContainerStats(_ context.Context, systemID string, t hub.StatT
 	return reply(f, "ContainerStats", out)
 }
 
+func (f *fakeHub) Guests(context.Context) ([]hub.Guest, error) { return reply(f, "Guests", f.guests) }
+
+// GuestStats returns the rows of systemID and type t created from since to until.
+func (f *fakeHub) GuestStats(_ context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.GuestStats, error) {
+	var out []hub.GuestStats
+	for _, r := range f.guestStats {
+		if r.System == systemID && r.Type == t && inRange(r.Created.Time, since, until) {
+			out = append(out, r)
+		}
+	}
+	return reply(f, "GuestStats", out)
+}
+
 // MonitorStats returns the rows of systemID and type t created from since to until.
 func (f *fakeHub) MonitorStats(_ context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.MonitorStats, error) {
 	var out []hub.MonitorStats
@@ -192,6 +207,7 @@ func fixtureHub(t *testing.T) *fakeHub {
 		containers: hubtest.Load[hub.Container](t, "hub/containers.json"),
 		smart:      hubtest.Load[hub.SmartDevice](t, "hub/smart_devices.json"),
 		pools:      hubtest.Load[hub.ZfsPool](t, "handmade/zfs_pools.json"),
+		guests:     hubtest.Load[hub.Guest](t, "handmade/pve_guests.json"),
 		monitors:   hubtest.Load[hub.Monitor](t, "hub/network_monitors.json"),
 		details:    hubtest.Load[hub.SystemDetails](t, "hub/system_details.json"),
 		stats: slices.Concat(
@@ -464,6 +480,7 @@ func TestFleetStatusPartialFailure(t *testing.T) {
 		{method: "SmartDevices", warning: "could not read SMART devices"},
 		{method: "ZfsPools", warning: "could not read storage pools"},
 		{method: "Monitors", warning: "could not read network monitors"},
+		{method: "Guests", warning: "could not read Proxmox guests, so related problems may be missing"},
 		// alpha is down, so its container history is never fetched.
 		{method: "ContainerStats", warning: "could not read container history of bravo", absent: "container history of alpha"},
 		// Up servers only: interface errors come from their latest sample.
@@ -779,10 +796,10 @@ func TestListing(t *testing.T) {
 			"Keep servers with any of these Beszel tags, ignoring case; with systems, a server must match both",
 		}},
 		{name: "system_detail definition", got: tool("system_detail"), want: []string{
-			`"readOnlyHint":true`, `"openWorldHint":false`, `"required":["system"]`, `"enum":["summary","core","network","disk","gpu","containers","services","updates"]`,
-			`"maxItems":8,"type":"array"`, `"enum":["cpu","mem","name"]`, `"maximum":200,"minimum":1`, `"uniqueItems":true`, `"additionalProperties":false`, "one server",
+			`"readOnlyHint":true`, `"openWorldHint":false`, `"required":["system"]`, `"enum":["summary","core","network","disk","gpu","containers","services","updates","guests"]`,
+			`"maxItems":9,"type":"array"`, `"enum":["cpu","mem","name"]`, `"maximum":200,"minimum":1`, `"uniqueItems":true`, `"additionalProperties":false`, "one server",
 			"without sections you get summary", "every temperature and fan sensor", "PMU tdie sensors are the CPU dies", "unique prefix works",
-			"listed in gone", "shape the containers and services lists only", "25 when omitted",
+			"listed in gone", "shape the containers, services and guests lists only", "25 when omitted",
 			"security updates first", "natively on Linux", "for trends use metric_history",
 		}},
 		{name: "metric_history definition", got: tool("metric_history"), want: []string{

@@ -43,6 +43,8 @@ type Hub interface {
 	ContainerStats(ctx context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.ContainerStats, error)
 	LastStatsAt(ctx context.Context, systemID string) (time.Time, error)
 	MonitorStats(ctx context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.MonitorStats, error)
+	Guests(ctx context.Context) ([]hub.Guest, error)
+	GuestStats(ctx context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.GuestStats, error)
 	PackageUpdates(ctx context.Context, systemID string) (hub.PackageUpdates, error)
 }
 

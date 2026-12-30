@@ -2,7 +2,9 @@ package hub
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -224,7 +226,8 @@ type SystemInfo struct {
 	// sent only when non-zero and is not in total or security.
 	PackageUpdates []uint16            `json:"pu"`
 	RootDiskName   string              `json:"rdn"`
-	WiFi           map[string]WiFiInfo `json:"wf"` // by interface
+	WiFi           map[string]WiFiInfo `json:"wf"`  // by interface
+	Proxmox        []uint16            `json:"pve"` // Proxmox guests on the node: [total, running]; Beszel 0.22.0+
 	// LastSeen is when the hub last saved data from the agent, Unix
 	// seconds; kept while down or paused. Beszel 0.22.0+, else 0.
 	LastSeen int64 `json:"ls"`
@@ -349,6 +352,49 @@ type ContainerStats struct {
 	Type    StatType        `json:"type"`
 	Created Time            `json:"created"`
 	Stats   []ContainerStat `json:"stats"`
+}
+
+// Guest is a Proxmox VE VM or LXC container on a system's node, from
+// pve_guests (Beszel 0.22.0+, agents with PROXMOX_TOKEN). A stopped
+// guest reports 0 for its live numbers.
+type Guest struct {
+	System    string  `json:"system"`
+	VMID      int     `json:"vmid"`
+	Name      string  `json:"name"`
+	Type      string  `json:"type"`   // qemu or lxc
+	Status    string  `json:"status"` // running, stopped, paused, suspended or unknown
+	CPU       float64 `json:"cpu"`    // % of the host
+	MaxCPU    float64 `json:"maxcpu"` // vCPUs, fractional for an LXC cpulimit
+	Mem       uint64  `json:"mem"`    // bytes
+	MaxMem    uint64  `json:"maxmem"`
+	Disk      uint64  `json:"disk"` // bytes used; always 0 for qemu
+	MaxDisk   uint64  `json:"maxdisk"`
+	NetSent   uint64  `json:"netSent"` // bytes/s
+	NetRecv   uint64  `json:"netRecv"`
+	DiskRead  uint64  `json:"diskRead"`
+	DiskWrite uint64  `json:"diskWrite"`
+	Uptime    uint64  `json:"uptime"`  // seconds
+	Tags      string  `json:"tags"`    // Proxmox tags, ";" separated
+	HAState   string  `json:"hastate"` // Proxmox HA state when HA manages the guest, e.g. started, error, fence
+	Updated   int64   `json:"updated"` // Unix ms
+}
+
+// GuestStats is one pve_stats record: the running guests of one system.
+type GuestStats struct {
+	System  string      `json:"system"`
+	Type    StatType    `json:"type"`
+	Created Time        `json:"created"`
+	Stats   []GuestStat `json:"stats"`
+}
+
+// GuestStat is one running guest in GuestStats.
+type GuestStat struct {
+	VMID   int       `json:"i"`
+	Name   string    `json:"n"`
+	CPU    float64   `json:"c"` // % of the host
+	MemMB  float64   `json:"m"` // MiB, unlike Guest.Mem
+	Net    [2]uint64 `json:"b"` // sent, received bytes/s
+	DiskIO [2]uint64 `json:"d"` // read, write bytes/s
 }
 
 // MonitorStats is one network_monitor_stats record.
@@ -567,6 +613,32 @@ func (c *Client) SystemDetails(ctx context.Context) ([]SystemDetails, error) {
 func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	return list[Container](ctx, c, "containers",
 		"id,system,name,image,ports,status,health,cpu,memory,net,updated,updatable,stack,diskIo,diskRead,diskWrite", "", "system,name")
+}
+
+// Guests returns every Proxmox guest. Hubs before 0.22.0 have no such
+// collection and answer 404.
+func (c *Client) Guests(ctx context.Context) ([]Guest, error) {
+	return noCollection(list[Guest](ctx, c, "pve_guests",
+		"system,vmid,name,type,status,cpu,maxcpu,mem,maxmem,disk,maxdisk,netSent,netRecv,diskRead,diskWrite,uptime,tags,hastate,updated",
+		"", "system,vmid"))
+}
+
+// noCollection turns a 404, a collection an older hub lacks, into no rows.
+func noCollection[T any](rows []T, err error) ([]T, error) {
+	if se, ok := errors.AsType[*StatusError](err); ok && se.Code == http.StatusNotFound {
+		return nil, nil
+	}
+	return rows, err
+}
+
+// GuestStats returns a system's pve_stats rows of type t created from
+// since, and up to until unless it is zero, oldest first.
+func (c *Client) GuestStats(ctx context.Context, systemID string, t StatType, since, until time.Time) ([]GuestStats, error) {
+	f, err := statsFilter(systemID, t, pbDate(since), optional(until, pbDate))
+	if err != nil {
+		return nil, err
+	}
+	return noCollection(list[GuestStats](ctx, c, "pve_stats", "system,type,created,stats", f, "created"))
 }
 
 // Services returns every systemd unit.
