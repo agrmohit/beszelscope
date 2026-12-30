@@ -1,6 +1,7 @@
 package report
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -209,8 +210,11 @@ func statRows() []hub.SystemStats {
 
 func TestHistoryStats(t *testing.T) {
 	up := upSystem()
+	const partial = `"note":"only %d of %d buckets carry this metric; agents send it from 0.22.0, so the gap may be from before an upgrade"}`
+	gap := func(n, of int) string { return fmt.Sprintf(partial, n, of) }
 	tests := []struct {
 		name    string
+		agent   string // the agent version, when not up's
 		metrics []string
 		rows    []hub.SystemStats
 		readErr error
@@ -250,22 +254,46 @@ func TestHistoryStats(t *testing.T) {
 			// 7d buckets are 120 minutes, so a bucket's error count / 120 is per minute.
 			name:    "Beszel 0.22.0 kinds: inodes, tcp, swap I/O, interface errors per minute with the window's count",
 			metrics: []string{"inodes", "inodes:/mnt", "tcp", "swap_io", "net_errors", "net_errors:eth0"}, rows: newKindRows(),
-			want: `{"metric":"inodes","unit":"pct","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+			want: `{"metric":"inodes","unit":"pct","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + gap(2, 3) + "\n" +
 				`{"metric":"inodes:/mnt","unit":"pct","avg":50,"min_bucket_avg":50,"max_bucket_avg":50,"high_ago_s":18000,"last":50,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
-				`{"metric":"tcp","part":"established","unit":"sockets","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"tcp","part":"time_wait","unit":"sockets","avg":30,"min_bucket_avg":20,"max_bucket_avg":40,"high_ago_s":10800,"last":40,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"tcp","part":"total","unit":"sockets","avg":60,"min_bucket_avg":40,"max_bucket_avg":80,"high_ago_s":10800,"last":80,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"swap_io","part":"in","unit":"bytes_per_s","avg":100,"min_bucket_avg":100,"max_bucket_avg":100,"high_ago_s":18000,"last":100,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
-				`{"metric":"swap_io","part":"out","unit":"bytes_per_s","avg":200,"min_bucket_avg":200,"max_bucket_avg":200,"high_ago_s":18000,"last":200,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
-				`{"metric":"net_errors","part":"errors","unit":"per_min","avg":0.15,"min_bucket_avg":0.1,"max_bucket_avg":0.2,"high_ago_s":10800,"last":0.2,"last_ago_s":10800,"count":36,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"net_errors","part":"discards","unit":"per_min","avg":0.5,"min_bucket_avg":0,"max_bucket_avg":1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":120,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"tcp","part":"established","unit":"sockets","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + gap(2, 3) + "\n" +
+				`{"metric":"tcp","part":"time_wait","unit":"sockets","avg":30,"min_bucket_avg":20,"max_bucket_avg":40,"high_ago_s":10800,"last":40,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + gap(2, 3) + "\n" +
+				`{"metric":"tcp","part":"total","unit":"sockets","avg":60,"min_bucket_avg":40,"max_bucket_avg":80,"high_ago_s":10800,"last":80,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + gap(2, 3) + "\n" +
+				`{"metric":"swap_io","part":"in","unit":"bytes_per_s","avg":100,"min_bucket_avg":100,"max_bucket_avg":100,"high_ago_s":18000,"last":100,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1,` + gap(1, 3) + "\n" +
+				`{"metric":"swap_io","part":"out","unit":"bytes_per_s","avg":200,"min_bucket_avg":200,"max_bucket_avg":200,"high_ago_s":18000,"last":200,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1,` + gap(1, 3) + "\n" +
+				`{"metric":"net_errors","part":"errors","unit":"per_min","avg":0.15,"min_bucket_avg":0.1,"max_bucket_avg":0.2,"high_ago_s":10800,"last":0.2,"last_ago_s":10800,"count":36,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + gap(2, 3) + "\n" +
+				`{"metric":"net_errors","part":"discards","unit":"per_min","avg":0.5,"min_bucket_avg":0,"max_bucket_avg":1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":120,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + gap(2, 3) + "\n" +
 				`{"metric":"net_errors:eth0","part":"errors","unit":"per_min","avg":0.05,"min_bucket_avg":0,"max_bucket_avg":0.1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":12,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
 				`{"metric":"net_errors:eth0","part":"discards","unit":"per_min","avg":0.5,"min_bucket_avg":0,"max_bucket_avg":1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":120,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
 		},
 		{
+			name: "the root filesystem as /", metrics: []string{"inodes:/"}, rows: newKindRows()[:2],
+			want: `{"metric":"inodes:/","unit":"pct","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "an interface missing from a row is a gap, not 0", metrics: []string{"net_errors:tun0"},
+			rows: []hub.SystemStats{
+				{Created: ago(3 * time.Hour), Stats: hub.Stats{NICErrors: map[string][4]uint64{"eth0": {}, "tun0": {240, 0, 0, 0}}}},
+				{Created: ago(time.Hour), Stats: hub.Stats{NICErrors: map[string][4]uint64{"eth0": {}}}},
+			},
+			want: `{"metric":"net_errors:tun0","part":"errors","unit":"per_min","avg":2,"min_bucket_avg":2,"max_bucket_avg":2,"high_ago_s":10800,"last":2,"last_ago_s":10800,"count":240,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"net_errors:tun0","part":"discards","unit":"per_min","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":10800,"last":0,"last_ago_s":10800,"count":0,"buckets":1,"expected_buckets":84,"coverage_pct":1}`,
+		},
+		{
+			name: "a 0.22.0 agent without inode or interface error counts: the host reports none", agent: "0.22.0", metrics: []string{"inodes", "net_errors"},
+			rows: newKindRows()[2:],
+			want: `{"metric":"inodes","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no inode counts in this window; this filesystem reports none, as ZFS does"}` + "\n" +
+				`{"metric":"net_errors","part":"errors","unit":"per_min","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no interface error counts in this window; this host reports none"}` + "\n" +
+				`{"metric":"net_errors","part":"discards","unit":"per_min","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no interface error counts in this window; this host reports none"}`,
+		},
+		{
+			name: "an agent version that does not parse counts as older", agent: "dev", metrics: []string{"inodes"}, rows: newKindRows()[2:],
+			want: `{"metric":"inodes","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no inode counts in this window; agents before 0.22.0 send none"}`,
+		},
+		{
 			name: "Beszel 0.22.0 kinds on an older agent: a note says why each is empty", metrics: []string{"inodes", "tcp", "swap_io", "net_errors"},
 			rows: newKindRows()[2:],
-			want: `{"metric":"inodes","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no inode counts in this window; agents before 0.22.0 send none, and ZFS has no fixed count"}` + "\n" +
+			want: `{"metric":"inodes","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no inode counts in this window; agents before 0.22.0 send none"}` + "\n" +
 				`{"metric":"tcp","part":"established","unit":"sockets","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no TCP counts in this window; only Linux agents 0.22.0+ count sockets"}` + "\n" +
 				`{"metric":"tcp","part":"time_wait","unit":"sockets","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no TCP counts in this window; only Linux agents 0.22.0+ count sockets"}` + "\n" +
 				`{"metric":"tcp","part":"total","unit":"sockets","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no TCP counts in this window; only Linux agents 0.22.0+ count sockets"}` + "\n" +
@@ -302,9 +330,15 @@ func TestHistoryStats(t *testing.T) {
 				`{"metric":"swap","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no swap on this server"}`,
 		},
 		{
-			name: "no rows: empty series, a target is not checked", metrics: []string{"cpu", "temp:cpu"},
+			name: "no rows: empty series, a target is not checked, no error count", metrics: []string{"cpu", "temp:cpu", "net_errors"},
 			want: `{"metric":"cpu","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no samples in this window"}` + "\n" +
-				`{"metric":"temp:cpu","unit":"celsius","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no samples in this window"}`,
+				`{"metric":"temp:cpu","unit":"celsius","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no samples in this window, so temperature sensor \"cpu\" could not be checked"}` + "\n" +
+				`{"metric":"net_errors","part":"errors","unit":"per_min","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no samples in this window"}` + "\n" +
+				`{"metric":"net_errors","part":"discards","unit":"per_min","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no samples in this window"}`,
+		},
+		{
+			name: "the root filesystem as / for disk", metrics: []string{"disk:/"}, rows: statRows(),
+			want: `{"metric":"disk:/","unit":"pct","avg":31,"min_bucket_avg":30,"max_bucket_avg":32,"high_ago_s":10800,"last":31,"last_ago_s":3600,"buckets":3,"expected_buckets":84,"coverage_pct":4}`,
 		},
 		{
 			name: "read failed: every line says so", metrics: []string{"net"}, readErr: errors.New("HTTP 503"),
@@ -322,9 +356,11 @@ func TestHistoryStats(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			sys := up
+			sys.Info.AgentVersion = cmp.Or(tt.agent, sys.Info.AgentVersion)
 			in := HistoryInput{
 				Now: now, Window: mustWindow("7d"),
-				Systems: []SystemHistory{{System: up, Stats: Read[[]hub.SystemStats]{Val: tt.rows, Err: tt.readErr}}},
+				Systems: []SystemHistory{{System: sys, Stats: Read[[]hub.SystemStats]{Val: tt.rows, Err: tt.readErr}}},
 			}
 			r, err := History(in, HistoryOptions{Metrics: metrics(t, tt.metrics...)})
 			if tt.wantErr != "" {
@@ -338,6 +374,46 @@ func TestHistoryStats(t *testing.T) {
 			}
 			if got := series(t, r); got != tt.want {
 				t.Fatalf("got\n%s\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestHistoryTargetAcrossServers: with several servers, one lacking the
+// target gets a note; alone, it is an error listing the valid targets.
+func TestHistoryTargetAcrossServers(t *testing.T) {
+	web, nas := upSystem(), upSystem()
+	nas.ID, nas.Name = "aaaaaaaaaaaaaa2", "nas"
+	nasRows := []hub.SystemStats{{Created: ago(time.Hour), Stats: hub.Stats{Interfaces: map[string][4]uint64{"en0": {5, 6}}}}}
+	tests := []struct {
+		name    string
+		systems []SystemHistory
+		want    string
+		wantErr string
+	}{
+		{
+			name:    "two servers, one without it",
+			systems: []SystemHistory{{System: web, Stats: ok(statRows())}, {System: nas, Stats: ok(nasRows)}},
+			want: `{"system":"web","metric":"net:eth0","part":"sent","unit":"bytes_per_s","avg":2,"min_bucket_avg":1,"max_bucket_avg":3,"high_ago_s":10800,"last":3,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"system":"web","metric":"net:eth0","part":"recv","unit":"bytes_per_s","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"system":"nas","metric":"net:eth0","part":"sent","unit":"bytes_per_s","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"nas has no interface \"eth0\" in this window; valid: en0"}` + "\n" +
+				`{"system":"nas","metric":"net:eth0","part":"recv","unit":"bytes_per_s","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"nas has no interface \"eth0\" in this window; valid: en0"}`,
+		},
+		{name: "one server without it", systems: []SystemHistory{{System: nas, Stats: ok(nasRows)}}, wantErr: `nas has no interface "eth0" in this window; valid: en0`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := History(HistoryInput{Now: now, Window: mustWindow("7d"), Systems: tt.systems}, HistoryOptions{Metrics: metrics(t, "net:eth0")})
+			got := "error: " + fmt.Sprint(err)
+			if err == nil {
+				var lines []string
+				for _, s := range r.Series {
+					lines = append(lines, asJSON(t, s))
+				}
+				got = strings.Join(lines, "\n")
+			}
+			if want := cmp.Or(tt.want, "error: "+tt.wantErr); got != want {
+				t.Errorf("got\n%s\nwant\n%s", got, want)
 			}
 		})
 	}

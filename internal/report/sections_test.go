@@ -53,7 +53,13 @@ func TestDetailNetwork(t *testing.T) {
 	}{
 		{
 			name: "traffic, interfaces by name, no wifi or monitors", sys: up, latest: traffic,
-			want: `{"sampled_ago_s":30,"sent_bytes_per_s":56835,"recv_bytes_per_s":96118,"interfaces":[{"name":"eth0","sent_bytes_per_s":56663,"recv_bytes_per_s":95955,"total_sent_bytes":47,"total_recv_bytes":85},{"name":"tailscale0","sent_bytes_per_s":172,"recv_bytes_per_s":163,"total_sent_bytes":7,"total_recv_bytes":3}],"absent":["wifi: no WiFi interface","monitors: none configured for this server"]}`,
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":56835,"recv_bytes_per_s":96118,"interfaces":[{"name":"eth0","sent_bytes_per_s":56663,"recv_bytes_per_s":95955,"total_sent_bytes":47,"total_recv_bytes":85},{"name":"tailscale0","sent_bytes_per_s":172,"recv_bytes_per_s":163,"total_sent_bytes":7,"total_recv_bytes":3}],"absent":["interface errors: agents before 0.22.0 send none","wifi: no WiFi interface","monitors: none configured for this server"]}`,
+		},
+		{
+			name: "a 0.22.0 agent without interface error counts", sys: func() hub.System { s := up; s.Info.AgentVersion = "0.22.0"; return s }(),
+			latest: sample(func(x *hub.Stats) { x.Interfaces = map[string][4]uint64{"en0": {}} }),
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"interfaces":[{"name":"en0","sent_bytes_per_s":0,"recv_bytes_per_s":0,"total_sent_bytes":0,"total_recv_bytes":0}],` +
+				`"absent":["interface errors: this host reports none","wifi: no WiFi interface","monitors: none configured for this server"]}`,
 		},
 		{
 			name: "wifi signal", sys: up, latest: sample(func(x *hub.Stats) { x.WiFi = map[string]int8{"en0": -52} }),
