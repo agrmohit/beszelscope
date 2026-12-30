@@ -1,0 +1,3 @@
+{"page":1,"perPage":1,"totalItems":1,"totalPages":1,"items":[
+{"id":"f00000000000009","name":"pve","host":"192.0.2.90","port":"45876","status":"up","tags":["home"],"info":{"v":"0.22.0","ls":1793400000,"pve":[4,3],"pvc":true,"wf":{"wlan0":{"a":true,"p":"Office","r":-50}},"pu":[5,1,2]},"updated":"2026-10-30 22:42:00.000Z"}
+]}

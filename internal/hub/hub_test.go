@@ -149,7 +149,7 @@ func TestDecodesFixtures(t *testing.T) {
 		}},
 		{"zfs pools", "handmade/zfs_pools.json", func(t *testing.T, c *Client, want int) {
 			r, err := c.ZfsPools(t.Context())
-			if err != nil || len(r) != want || r[1].Health != "DEGRADED" || r[1].Vdevs[0].ReadErrs != 3 || r[0].Scrub == nil {
+			if err != nil || len(r) != want || r[1].Health != "DEGRADED" || r[1].Vdevs[0].ReadErrs != 3 || r[0].Scrub == nil || r[0].Scrub.Progress != "100%" {
 				t.Errorf("got %d pools, err %v: %+v", len(r), err, r)
 			}
 		}},
@@ -162,6 +162,54 @@ func TestDecodesFixtures(t *testing.T) {
 		{"package updates", "hub/package_updates_bravo.json", func(t *testing.T, c *Client, _ int) {
 			p, err := c.PackageUpdates(t.Context(), bravoID)
 			if err != nil || p.Packages == nil {
+				t.Errorf("got %+v, err %v", p, err)
+			}
+		}},
+		// Beszel 0.22.0 keys, one handmade record each: the recorded fixtures predate them.
+		{"0.22.0 system info", "handmade/systems_022.json", func(t *testing.T, c *Client, _ int) {
+			s, err := c.Systems(t.Context())
+			if err != nil || len(s) != 1 {
+				t.Fatalf("got %d systems, err %v", len(s), err)
+			}
+			i := s[0].Info
+			if i.LastSeen != 1793400000 || !slices.Equal(i.Proxmox, []uint16{4, 3}) || !i.ProxmoxConfigured ||
+				i.WiFi["wlan0"] != (WiFiInfo{AP: true, Profile: "Office"}) || !slices.Equal(i.PackageUpdates, []uint16{5, 1, 2}) {
+				t.Errorf("got %+v", i)
+			}
+		}},
+		{"0.22.0 stats", "handmade/system_stats_022.json", func(t *testing.T, c *Client, _ int) {
+			r, err := c.SystemStats(t.Context(), bravoID, Stat1m, since, time.Time{})
+			if err != nil || len(r) != 1 {
+				t.Fatalf("got %d samples, err %v", len(r), err)
+			}
+			x := r[0].Stats
+			if x.InodesTotal != 5000 || x.InodesUsed != 500 || x.ExtraFs["data"].InodesTotal != 1000 || x.ExtraFs["data"].InodesUsed != 10 ||
+				x.NICErrors["eth0"] != [4]uint64{1, 2, 3, 4} || x.TCP != [3]uint32{10, 20, 40} || x.SwapIO == nil || *x.SwapIO != [2]uint64{7, 8} {
+				t.Errorf("got %+v", x)
+			}
+		}},
+		{"0.22.0 container disk I/O", "handmade/container_stats_022.json", func(t *testing.T, c *Client, _ int) {
+			r, err := c.ContainerStats(t.Context(), bravoID, Stat1m, since, time.Time{})
+			if err != nil || len(r) != 1 || r[0].Stats[0].DiskIO == nil || *r[0].Stats[0].DiskIO != [2]uint64{3000, 4000} {
+				t.Errorf("got %+v, err %v", r, err)
+			}
+		}},
+		{"proxmox guest stats", "handmade/pve_stats.json", func(t *testing.T, c *Client, _ int) {
+			r, err := c.GuestStats(t.Context(), bravoID, Stat1m, since, time.Time{})
+			want := GuestStat{VMID: 100, Name: "web-vm", CPU: 2.5, MemMB: 512, Net: [2]uint64{100, 200}, DiskIO: [2]uint64{300, 400}}
+			if err != nil || len(r) != 1 || len(r[0].Stats) != 1 || r[0].Stats[0] != want || r[0].Created.IsZero() {
+				t.Errorf("got %+v, err %v", r, err)
+			}
+		}},
+		{"0.22.0 monitor fields", "handmade/network_monitors_022.json", func(t *testing.T, c *Client, _ int) {
+			r, err := c.Monitors(t.Context())
+			if err != nil || len(r) != 1 || r[0].Name != "Example v6" || r[0].IPVersion != 6 || r[0].StatusCodes != "200-299,401" {
+				t.Errorf("got %+v, err %v", r, err)
+			}
+		}},
+		{"phased package updates", "handmade/package_updates_022.json", func(t *testing.T, c *Client, _ int) {
+			p, err := c.PackageUpdates(t.Context(), bravoID)
+			if err != nil || len(p.Packages) != 2 || p.Packages[0].Phased || !p.Packages[1].Phased || !p.Packages[0].Security {
 				t.Errorf("got %+v, err %v", p, err)
 			}
 		}},
@@ -278,6 +326,29 @@ func TestRequestShape(t *testing.T) {
 			wantFilter: "system='f00000000000004' && type='10m' && created>=1793394000000 && created<=1793397600000",
 			wantSort:   "created",
 			wantFields: "monitor,system,type,created,total_count,success_count,res_sum,res_min,res_max",
+		},
+		{
+			// PocketBase returns only the fields asked for, so a dropped field silently reads as zero.
+			name:     "proxmox guests ask for their HA state",
+			call:     func(ctx context.Context, c *Client) error { _, err := c.Guests(ctx); return err },
+			wantPath: "/api/collections/pve_guests/records", wantSort: "system,vmid",
+			wantFields: "system,vmid,name,type,status,cpu,maxcpu,mem,maxmem,disk,maxdisk,netSent,netRecv,diskRead,diskWrite,uptime,tags,hastate,updated",
+		},
+		{
+			name: "a past window bounds guest stats on both ends",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.GuestStats(ctx, bravoID, Stat10m, since, since.Add(time.Hour))
+				return err
+			},
+			wantPath:   "/api/collections/pve_stats/records",
+			wantFilter: "system='f00000000000004' && type='10m' && created>='2026-10-30 21:00:00.000Z' && created<='2026-10-30 22:00:00.000Z'",
+			wantSort:   "created", wantFields: "system,type,created,stats",
+		},
+		{
+			name:     "monitors ask for their 0.22.0 fields",
+			call:     func(ctx context.Context, c *Client) error { _, err := c.Monitors(ctx); return err },
+			wantPath: "/api/collections/network_monitors/records", wantSort: "system,target",
+			wantFields: "id,system,target,protocol,port,interval,res,resAvg1h,resMin1h,resMax1h,loss1h,enabled,certInfo,updated,name,ipVersion,statusCodes",
 		},
 	}
 	for _, tt := range tests {

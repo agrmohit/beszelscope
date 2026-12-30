@@ -128,6 +128,9 @@ func TestSystemDetailReads(t *testing.T) {
 		old.Stats.CPU = 99
 		h.stats = append([]hub.SystemStats{old}, h.stats...)
 	}
+	haError := func(h *fakeHub) {
+		h.guests = []hub.Guest{{System: "f00000000000004", VMID: 101, Name: "db", Status: "running", HAState: "error", Updated: captured.UnixMilli()}}
+	}
 	tests := []struct {
 		name   string
 		fail   string
@@ -196,9 +199,23 @@ func TestSystemDetailReads(t *testing.T) {
 		},
 		{
 			name: "every section reads each source once",
-			args: map[string]any{"system": "bravo", "sections": []any{"summary", "core", "network", "disk", "gpu", "containers", "services", "updates"}},
-			want: []string{`"summary"`, `"core"`, `"network"`, `"disk"`, `"gpu"`, `"containers"`, `"services"`, `"updates"`},
-			once: []string{"Systems", "SystemDetails", "Services", "Containers", "SmartDevices", "ZfsPools", "Monitors", "ContainerStats", "SystemStats", "PackageUpdates"},
+			args: map[string]any{"system": "bravo", "sections": []any{"summary", "core", "network", "disk", "gpu", "containers", "services", "updates", "guests"}},
+			want: []string{`"summary"`, `"core"`, `"network"`, `"disk"`, `"gpu"`, `"containers"`, `"services"`, `"updates"`, `"guests"`},
+			once: []string{"Systems", "SystemDetails", "Services", "Containers", "SmartDevices", "ZfsPools", "Monitors", "ContainerStats", "SystemStats", "PackageUpdates", "Guests"},
+		},
+		{
+			name: "summary reads guests for their HA problems", setup: haError, args: map[string]any{"system": "bravo"},
+			want: []string{`{"code":"guest_ha_error","count":1,"detail":"db","section":"guests"}`}, once: []string{"Guests"},
+		},
+		{
+			name: "guests alone: the guest read only", setup: haError, args: map[string]any{"system": "bravo", "sections": []any{"guests"}},
+			want:   []string{`"guests":{`, `"ha_state":"error"`},
+			unread: []string{"Services", "Containers", "SmartDevices", "ZfsPools", "Monitors", "ContainerStats", "SystemStats"},
+			once:   []string{"Guests"},
+		},
+		{
+			name: "down system: no guest read", setup: haError, args: map[string]any{"system": "alpha", "sections": []any{"guests"}},
+			want: []string{`"unavailable":"system is down`}, unread: []string{"Guests"},
 		},
 		{
 			name: "updates alone: one live call only", args: map[string]any{"system": "bravo", "sections": []any{"updates"}},
