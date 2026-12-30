@@ -85,6 +85,7 @@ const (
 	OSDarwin  OS = 1
 	OSWindows OS = 2
 	OSFreeBSD OS = 3
+	OSOpenBSD OS = 4 // Beszel 0.22.0+
 )
 
 // SmartState is a drive's overall SMART result.
@@ -140,6 +141,8 @@ const (
 	SubExited
 	SubFailed
 	SubUnknown
+	SubWaiting // a timer waiting to elapse; Beszel 0.22.0+
+	SubElapsed // a timer that has elapsed; Beszel 0.22.0+
 )
 
 func (s ServiceSub) String() string {
@@ -152,6 +155,10 @@ func (s ServiceSub) String() string {
 		return "exited"
 	case SubFailed:
 		return "failed"
+	case SubWaiting:
+		return "waiting"
+	case SubElapsed:
+		return "elapsed"
 	case SubUnknown:
 		return "unknown"
 	default:
@@ -212,8 +219,18 @@ type SystemInfo struct {
 	ExtraFsPct     map[string]float64 `json:"efs"` // used %
 	Services       []uint16           `json:"sv"`  // [total, failed]
 	Battery        [2]uint8           `json:"bat"` // [percent, state]
-	PackageUpdates []uint16           `json:"pu"`  // [total, security]; security may be absent
-	RootDiskName   string             `json:"rdn"`
+	// PackageUpdates is [total, security, phased]: security may be absent;
+	// phased (apt updates held back by a phased rollout, Beszel 0.22.0+) is
+	// sent only when non-zero and is not in total or security.
+	PackageUpdates []uint16            `json:"pu"`
+	RootDiskName   string              `json:"rdn"`
+	WiFi           map[string]WiFiInfo `json:"wf"` // by interface
+}
+
+// WiFiInfo is a connected WiFi interface. Stats.WiFi carries its RSSI.
+type WiFiInfo struct {
+	AP      bool   `json:"a"` // an access point: its RSSI is the mean of its clients'; Beszel 0.22.0+
+	Profile string `json:"p"` // Windows connection profile, when it differs from the SSID; Beszel 0.22.0+
 }
 
 // SystemDetails holds the static facts about a host.
@@ -263,17 +280,26 @@ type Stats struct {
 	Battery      [2]uint8             `json:"bat"`
 	Pools        map[string]Pool      `json:"z"`
 	WiFi         map[string]int8      `json:"wf"` // RSSI dBm
+
+	// Beszel 0.22.0+, each absent when the agent does not report it.
+	InodesTotal float64              `json:"it"`   // root filesystem
+	InodesUsed  float64              `json:"iu"`   // root filesystem
+	SwapIO      *[2]uint64           `json:"swio"` // in, out bytes/s; Linux; nil is unknown, [0,0] is idle
+	TCP         [3]uint32            `json:"tcp"`  // established (with close_wait), time_wait, all sockets; Linux
+	NICErrors   map[string][4]uint64 `json:"nie"`  // errors sent, received, discards sent, received: events in the sample, summed in rollups
 }
 
 // FsStats is an extra filesystem in Stats.
 type FsStats struct {
-	TotalGB    float64    `json:"d"`
-	UsedGB     float64    `json:"du"`
-	ReadBytes  uint64     `json:"rb"` // per second
-	WriteBytes uint64     `json:"wb"` // per second
-	MaxRead    uint64     `json:"rbm"`
-	MaxWrite   uint64     `json:"wbm"`
-	IOStats    [6]float64 `json:"dios"`
+	TotalGB     float64    `json:"d"`
+	UsedGB      float64    `json:"du"`
+	ReadBytes   uint64     `json:"rb"` // per second
+	WriteBytes  uint64     `json:"wb"` // per second
+	MaxRead     uint64     `json:"rbm"`
+	MaxWrite    uint64     `json:"wbm"`
+	IOStats     [6]float64 `json:"dios"`
+	InodesTotal float64    `json:"it"` // Beszel 0.22.0+
+	InodesUsed  float64    `json:"iu"` // Beszel 0.22.0+
 }
 
 // GPU is one GPU in Stats.
@@ -346,6 +372,11 @@ type Container struct {
 	NetBytes  float64 `json:"net"`     // bytes/s, sent + received
 	Updated   int64   `json:"updated"` // Unix ms
 	Updatable bool    `json:"updatable"`
+	// Beszel 0.22.0+.
+	Stack     string  `json:"stack"`  // Swarm stack, else Compose project, else ""
+	DiskIO    bool    `json:"diskIo"` // the agent reports DiskRead and DiskWrite; 0 means none otherwise
+	DiskRead  float64 `json:"diskRead"`
+	DiskWrite float64 `json:"diskWrite"` // bytes/s
 }
 
 // ContainerState is a container's state, read from Docker's status text.
@@ -471,6 +502,10 @@ type Monitor struct {
 	Enabled  bool      `json:"enabled"`
 	CertInfo *CertInfo `json:"certInfo"`
 	Updated  Time      `json:"updated"`
+	// Beszel 0.22.0+.
+	Name        string `json:"name"`        // an optional label
+	IPVersion   int    `json:"ipVersion"`   // 0 auto, 4 or 6
+	StatusCodes string `json:"statusCodes"` // accepted HTTP codes, e.g. "200-299,401"; "" is any below 400
 }
 
 // CertInfo is an HTTPS target's certificate.
@@ -493,6 +528,7 @@ type Package struct {
 	Current   string `json:"current"`
 	Available string `json:"available"`
 	Security  bool   `json:"security"`
+	Phased    bool   `json:"phased"` // held back by an apt phased rollout; Beszel 0.22.0+
 }
 
 // Info returns the hub version. It answers 401 for a bad token, unlike lists.
@@ -524,7 +560,7 @@ func (c *Client) SystemDetails(ctx context.Context) ([]SystemDetails, error) {
 // Containers returns every running container.
 func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	return list[Container](ctx, c, "containers",
-		"id,system,name,image,ports,status,health,cpu,memory,net,updated,updatable", "", "system,name")
+		"id,system,name,image,ports,status,health,cpu,memory,net,updated,updatable,stack,diskIo,diskRead,diskWrite", "", "system,name")
 }
 
 // Services returns every systemd unit.
@@ -548,7 +584,7 @@ func (c *Client) ZfsPools(ctx context.Context) ([]ZfsPool, error) {
 // Monitors returns every network monitor.
 func (c *Client) Monitors(ctx context.Context) ([]Monitor, error) {
 	return list[Monitor](ctx, c, "network_monitors",
-		"id,system,target,protocol,port,interval,res,resAvg1h,resMin1h,resMax1h,loss1h,enabled,certInfo,updated",
+		"id,system,target,protocol,port,interval,res,resAvg1h,resMin1h,resMax1h,loss1h,enabled,certInfo,updated,name,ipVersion,statusCodes",
 		"", "system,target")
 }
 

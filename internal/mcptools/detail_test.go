@@ -252,7 +252,7 @@ func TestSystemDetailReads(t *testing.T) {
 		},
 		{
 			name: "list knobs leave sensors alone", args: map[string]any{"system": "charlie", "sections": []any{"core", "containers"}, "filter": "cpu", "limit": 1},
-			want: []string{`"PMU tdie1"`, `"Apple GPU"`, `no container's name or image contains \"cpu\"`},
+			want: []string{`"PMU tdie1"`, `"Apple GPU"`, `no container's name, image or stack contains \"cpu\"`},
 		},
 		{
 			name: "knobs reach the report", args: map[string]any{"system": "bravo", "sections": []any{"containers"}, "filter": "MINIFLUX", "sort": "name", "problems_only": false, "limit": 1},

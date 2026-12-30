@@ -383,6 +383,15 @@ func TestFleetRow(t *testing.T) {
 			want: `{"name":"web","status":"up","age_s":30,"cpu_pct":0,"mem_pct":70,"disk_pct":50,"net_bytes_per_s":2048,"uptime_s":3600,"agent":"0.21.1"}`,
 		},
 		{
+			name: "updates with phased apt updates, counted apart",
+			sys: func() hub.System {
+				s := sys
+				s.Info.PackageUpdates = []uint16{4, 0, 2}
+				return s
+			}(),
+			want: `{"name":"web","status":"up","age_s":30,"cpu_pct":12.3,"mem_pct":70,"disk_pct":50,"temp_hottest_c":48.3,"load_per_thread":0.25,"net_bytes_per_s":2048,"uptime_s":3600,"agent":"0.21.1","updates":{"total":4,"security":0,"phased":2}}`,
+		},
+		{
 			name: "updates with unknown security",
 			sys: func() hub.System {
 				s := sys

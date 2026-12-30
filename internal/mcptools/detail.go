@@ -18,17 +18,18 @@ const detailDescription = "Current detail for one server monitored by the Beszel
 	"the headline numbers (CPU, memory, fullest disk, load average and load per CPU thread, network, GPU, battery) " +
 	"and this server's problems. " +
 	"core has CPU use in total, by state (user, system, iowait, steal, ...) and per core, " +
-	"load average, memory, swap, every temperature and fan sensor (on a Mac, the PMU tdie sensors are the CPU dies), and battery. " +
-	"network has traffic per interface in bytes per second and in total, WiFi signal, and network monitors: " +
+	"load average, memory, swap and swap I/O, TCP connections, every temperature and fan sensor (on a Mac, the PMU tdie sensors are the CPU dies), and battery. " +
+	"network has traffic per interface in bytes per second and in total with packet errors and discards in the last 60 s, " +
+	"WiFi signal, and network monitors: " +
 	"probes from this server to a target, with latency, packet loss in the last hour and certificate days left. " +
-	"disk has each filesystem's size in GiB, use and I/O, ZFS and btrfs pools, and SMART health per drive; " +
+	"disk has each filesystem's size in GiB, use, inodes and I/O, ZFS and btrfs pools with scrub progress, and SMART health per drive; " +
 	"for a down server it still shows the last SMART and pool results. " +
 	"gpu has each GPU's use, memory and power. " +
-	"containers has containers with state (running, stopped or crashed), health, CPU, memory and network. " +
+	"containers has containers with state (running, stopped or crashed), compose stack, health, CPU, memory, network and disk I/O. " +
 	"Agents keep stopped containers only with DOCKER_STOPPED_CONTAINERS=true; otherwise Beszel drops a stopped container " +
 	"within 10 minutes, and containers that stopped in the last hour are listed in gone. " +
 	"services has systemd units with state, CPU and memory. " +
-	"updates has pending package updates with versions, security updates first; " +
+	"updates has pending package updates with versions, security updates first, apt updates held back by a phased rollout last and counted apart; " +
 	"Beszel checks packages only on agents running natively on Linux. " +
 	"filter, problems_only, sort and limit shape the containers and services lists only; " +
 	"problem rows (unhealthy or crashed containers, failed units) always come first and are never cut, and hints say when rows were left out. " +
@@ -37,7 +38,7 @@ const detailDescription = "Current detail for one server monitored by the Beszel
 type detailIn struct {
 	System       string           `json:"system" jsonschema:"The server, by name or ID. Names are case-insensitive and a unique prefix works; an unknown or ambiguous name returns an error listing the valid ones."`
 	Sections     []report.Section `json:"sections,omitempty" jsonschema:"Sections to return; omit for summary only."`
-	Filter       string           `json:"filter,omitempty" jsonschema:"Keep containers whose name or image, and services whose name, contains this text, ignoring case."`
+	Filter       string           `json:"filter,omitempty" jsonschema:"Keep containers whose name, image or compose stack, and services whose name, contains this text, ignoring case."`
 	ProblemsOnly bool             `json:"problems_only,omitempty" jsonschema:"Keep only unhealthy or crashed containers and failed services."`
 	Sort         report.SortKey   `json:"sort,omitempty" jsonschema:"Order of containers and services after problem rows: cpu (highest first; when omitted), mem (highest first) or name."`
 	Limit        int              `json:"limit,omitempty" jsonschema:"Most containers and services rows to return besides problem rows; 25 when omitted."`

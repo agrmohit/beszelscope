@@ -200,7 +200,7 @@ func TestRequestShape(t *testing.T) {
 			name: "under a base path", base: "/beszel",
 			call:     func(ctx context.Context, c *Client) error { _, err := c.Containers(ctx); return err },
 			wantPath: "/beszel/api/collections/containers/records", wantSort: "system,name",
-			wantFields: "id,system,name,image,ports,status,health,cpu,memory,net,updated,updatable",
+			wantFields: "id,system,name,image,ports,status,health,cpu,memory,net,updated,updatable,stack,diskIo,diskRead,diskWrite",
 		},
 		{
 			name: "system stats with date filter",

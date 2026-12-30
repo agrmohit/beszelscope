@@ -136,6 +136,7 @@ type Row struct {
 type Updates struct {
 	Total    int  `json:"total"`
 	Security *int `json:"security"`
+	Phased   int  `json:"phased,omitempty"` // apt updates held back by a phased rollout, not in total
 }
 
 // Problem is one kind of fault on a system.
@@ -267,6 +268,9 @@ func packageCounts(i hub.SystemInfo) *Updates {
 	u := &Updates{Total: int(i.PackageUpdates[0])}
 	if len(i.PackageUpdates) > 1 {
 		u.Security = new(int(i.PackageUpdates[1]))
+	}
+	if len(i.PackageUpdates) > 2 {
+		u.Phased = int(i.PackageUpdates[2])
 	}
 	return u
 }
