@@ -19,14 +19,16 @@ const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub o
 	"and coverage (the share of the window with data; gaps mean the server or agent was down). " +
 	"peak is a true per-minute maximum (cpu, mem, net, disk_io, monitor latency); " +
 	"max_bucket_avg is the highest bucket average, so a short spike can be averaged away; use a shorter window to see it. " +
-	"net and disk_io come as two series per direction, container:<name> as CPU and memory. " +
+	"net and disk_io come as two series per direction, container:<name> as CPU and memory plus disk read and write where reported, " +
+	"swap_io as in and out, tcp as established, time_wait and total sockets, " +
+	"net_errors as errors and discards per minute with count, the events in the whole window. " +
 	"A metric target that does not exist returns an error listing the valid ones. " +
 	"points adds a series to plot."
 
 type historyIn struct {
 	Systems []string `json:"systems,omitempty" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
 	Tags    []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
-	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, disk[:mount], disk_io, net[:interface], load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, monitor:<target>."`
+	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:mount], inodes[:mount], disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, monitor:<target>. swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
 	Window  string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
 	Points  int      `json:"points,omitempty" jsonschema:"Points per series to plot, as [age_s, value]; none when omitted."`
 }
