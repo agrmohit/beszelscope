@@ -876,32 +876,31 @@ func containerLines(rows []hub.ContainerStats, s hub.System, m Metric, lines []l
 // with its label in part.
 func monitorLines(in HistoryInput, sh SystemHistory, m Metric, lines []line) ([]line, string, error) {
 	s := sh.System
+	labels := monitorLabels(in.Monitors.Val, s.ID)
 	valid := map[string]bool{}
-	var matched []hub.Monitor
-	for _, mon := range in.Monitors.Val {
+	var out []line
+	for i, mon := range in.Monitors.Val {
 		if mon.System != s.ID {
 			continue
 		}
-		valid[mon.Target], valid[monitorLabel(mon)] = true, true
-		if mon.Target == m.Target || monitorLabel(mon) == m.Target {
-			matched = append(matched, mon)
+		valid[mon.Target], valid[labels[i]] = true, true
+		if slices.Contains([]string{mon.Target, monitorLabel(mon), labels[i]}, m.Target) {
+			l := monitorLine(in.Window, sh.MonitorStats.Val, mon)
+			l.part = labels[i]
+			out = append(out, l)
 		}
 	}
 	if len(valid) == 0 {
 		return lines, "no network monitors configured for this server", nil
 	}
-	if len(matched) == 0 {
+	if len(out) == 0 {
 		return nil, "", fmt.Errorf("%s has no network monitor %q; valid: %s", s.Name, m.Target, keyList(valid))
 	}
-	slices.SortFunc(matched, func(a, b hub.Monitor) int { return strings.Compare(monitorLabel(a), monitorLabel(b)) })
-	lines = make([]line, len(matched))
-	for i, mon := range matched {
-		lines[i] = monitorLine(in.Window, sh.MonitorStats.Val, mon)
-		if len(matched) > 1 {
-			lines[i].part = monitorLabel(mon)
-		}
+	if len(out) == 1 {
+		out[0].part = "" // the metric names it
 	}
-	return lines, "", nil
+	slices.SortFunc(out, func(a, b line) int { return strings.Compare(a.part, b.part) })
+	return out, "", nil
 }
 
 // monitorLine is one monitor's latency, weighted by successful probes, and

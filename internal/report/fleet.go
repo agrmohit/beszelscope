@@ -381,19 +381,20 @@ func structural(in FleetInput, s hub.System) []Problem {
 			}
 		}
 	}
-	for _, m := range in.Monitors.Val {
+	labels := monitorLabels(in.Monitors.Val, s.ID)
+	for i, m := range in.Monitors.Val {
 		if m.System != s.ID || monitorStale(m, in.Now) {
 			continue
 		}
 		if monitorFailing(m) {
-			add(CodeMonitorFailing, fmt.Sprintf("%s %.0f%% loss in 1h", monitorLabel(m), m.Loss1h))
+			add(CodeMonitorFailing, fmt.Sprintf("%s %.0f%% loss in 1h", labels[i], m.Loss1h))
 		}
 		if code, left := certProblem(m, in.Now); code != "" {
 			when := "in " + short(left)
 			if left <= 0 {
 				when = short(-left) + " ago"
 			}
-			add(code, monitorLabel(m)+" "+when)
+			add(code, labels[i]+" "+when)
 		}
 	}
 
@@ -463,6 +464,29 @@ func monitorLabel(m hub.Monitor) string {
 		label += fmt.Sprintf(" (IPv%d)", m.IPVersion)
 	}
 	return label
+}
+
+// monitorLabels names system's monitors, in ms's order ("" for other
+// systems'): monitorLabel, plus the ID where two would share a label, since a
+// name, protocol or DNS server may be all that tells them apart.
+func monitorLabels(ms []hub.Monitor, system string) []string {
+	seen := map[string]int{}
+	for _, m := range ms {
+		if m.System == system {
+			seen[monitorLabel(m)]++
+		}
+	}
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		if m.System != system {
+			continue
+		}
+		out[i] = monitorLabel(m)
+		if seen[out[i]] > 1 {
+			out[i] += " [" + m.ID + "]"
+		}
+	}
+	return out
 }
 
 // monitorStale reports a monitor row the agent no longer updates. Beszel
