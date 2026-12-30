@@ -123,7 +123,7 @@ beszelscope signs in as its own Beszel user with the `readonly` role, using a lo
 
 1. **Create the user.** As a superuser, open your hub's admin panel at `/_/`, go to the `users` collection and add a user (for example `beszelscope@example.com`) with the role `readonly`.
 2. **Share your systems.** Beszel shows a user only the systems they are listed on. In `/_/`, open the `systems` collection and add the new user to each system's `users`. Do the same for every system you add later.
-3. **Create a token.** In `/_/`, open the new user, choose **Impersonate** from its menu, set the duration in seconds (`315360000` is 10 years) and copy the token. These tokens cannot be refreshed; beszelscope warns when fewer than 30 days are left.
+3. **Create a token.** In `/_/`, open the new user, choose **Impersonate** from its menu, set the duration in seconds (`315360000` is 10 years) and copy the token. These tokens cannot be refreshed; beszelscope warns when fewer than 30 days are left. On Beszel 0.22.0, a key from **Settings > API keys**, made while signed in as that user, works too. beszelscope refuses a login session token copied from the browser, because one can create and revoke API keys.
 4. **Store the token.**
 
    - On **macOS**, save it in your Keychain. Piping it in avoids typing errors:
@@ -257,7 +257,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 ### Worth knowing <!-- omit from toc -->
 
-- **Token storage on macOS.** It uses Apple's `security` tool, so any program running as you can read the token without a prompt. That avoids password dialogs and code signing. The token can only read, but it can read everything the beszelscope user can see.
+- **Token storage on macOS.** It uses Apple's `security` tool, so any program running as you can read the token without a prompt. That avoids password dialogs and code signing. The token cannot change systems or settings, though Beszel lets every user, readonly too, manage their own alert rules. It can read everything the beszelscope user can see.
 - **Package updates.** They are reported only for systems whose Beszel agent runs directly on Linux, not in a container. beszelscope says when that is why a system has none.
 - **Containers.** Stopped containers appear only when the agent sets `DOCKER_STOPPED_CONTAINERS=true`, each marked stopped or crashed. Otherwise Beszel forgets a stopped container within about an hour, and beszelscope lists those that stopped in the last hour.
 - **Short spikes.** They can hide in long periods. Beszel keeps true peaks for CPU, memory, total network traffic, disk activity and monitor latency. Other readings, such as temperature or a single network interface, are averaged over each time slot.

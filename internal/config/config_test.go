@@ -369,6 +369,12 @@ func TestParseToken(t *testing.T) {
 		},
 		{name: "truncated", token: usersToken(t)[:128], wantErr: "beszelscope token set"},
 		{
+			// A login session token can mint 100-year API keys and revoke every key, even for a readonly user.
+			name:    "login session token",
+			token:   makeToken(t, map[string]any{"id": "u1", "type": "auth", "collectionId": usersCollectionID, "refreshable": true, "exp": exp2036}),
+			wantErr: "token is a login session token, which can create and revoke API keys; use one from Settings > API keys or Impersonate",
+		},
+		{
 			name:    "superuser",
 			token:   makeToken(t, map[string]any{"id": "s1", "type": "auth", "collectionId": "pbc_3142635823", "exp": exp2036}),
 			wantErr: "not users",
