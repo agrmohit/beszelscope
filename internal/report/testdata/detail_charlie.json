@@ -100,7 +100,9 @@
       "state": "full"
     },
     "absent": [
-      "fans: not reported by this host"
+      "fans: not reported by this host",
+      "swap I/O: not reported by this host",
+      "tcp: not reported by this host"
     ]
   },
   "network": {
@@ -182,7 +184,10 @@
         "pct": 64.8,
         "read_bytes_per_s": 11700001,
         "write_bytes_per_s": 3042473,
-        "io_util_pct": 8.5
+        "io_util_pct": 8.5,
+        "inodes_pct": 0.03,
+        "inodes_used": 492854,
+        "inodes_total": 1669486254
       }
     ],
     "smart": [

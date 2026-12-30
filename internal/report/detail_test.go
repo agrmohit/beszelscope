@@ -124,7 +124,7 @@ func TestDetailEnvelope(t *testing.T) {
 		},
 		{
 			name: "core only", sys: up, sections: []Section{SectionCore},
-			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","temperatures: not reported by this host"]}}`,
+			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","swap I/O: not reported by this host","tcp: not reported by this host","temperatures: not reported by this host"]}}`,
 		},
 		{
 			name: "down: last seen, not age", sys: down, sections: []Section{SectionCore},
@@ -132,11 +132,11 @@ func TestDetailEnvelope(t *testing.T) {
 		},
 		{
 			name: "token expiring and agent skew warn", sys: up, hub: "0.22.0", expires: now.Add(5 * 24 * time.Hour), sections: []Section{SectionCore},
-			want: `{"system":{"name":"web","status":"up","age_s":30},"warnings":["hub token expires in 5d; renew it (see README)","web runs agent 0.21.1; hub is 0.22.0"],"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","temperatures: not reported by this host"]}}`,
+			want: `{"system":{"name":"web","status":"up","age_s":30},"warnings":["hub token expires in 5d; renew it (see README)","web runs agent 0.21.1; hub is 0.22.0"],"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","swap I/O: not reported by this host","tcp: not reported by this host","temperatures: not reported by this host"]}}`,
 		},
 		{
 			name: "matching hub version does not warn", sys: up, hub: "0.21.1", sections: []Section{SectionCore},
-			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","temperatures: not reported by this host"]}}`,
+			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","swap I/O: not reported by this host","tcp: not reported by this host","temperatures: not reported by this host"]}}`,
 		},
 		{name: "unknown section", sys: up, sections: []Section{"alerts"}, wantErr: `unknown section "alerts"; want one of summary, core, network, disk, gpu, containers, services, updates`},
 		{name: "unknown sort", sys: up, sort: "size", wantErr: `unknown sort "size"; want one of cpu, mem, name`},
@@ -144,7 +144,7 @@ func TestDetailEnvelope(t *testing.T) {
 		{name: "limit past the cap", sys: up, limit: 201, wantErr: "limit 201 out of range 1-200"},
 		{
 			name: "limit at the cap is fine", sys: up, limit: 200, sections: []Section{SectionCore},
-			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","temperatures: not reported by this host"]}}`,
+			want: `{"system":{"name":"web","status":"up","age_s":30},"core":{"sampled_ago_s":20,"cpu_pct":5,"swap":{"total_bytes":0,"used_bytes":0},"absent":["battery: not reported by this host","fans: not reported by this host","memory: agent older than 0.21.1 reports no byte counts","swap I/O: not reported by this host","tcp: not reported by this host","temperatures: not reported by this host"]}}`,
 		},
 	}
 	for _, tt := range tests {
@@ -246,6 +246,7 @@ func TestDetailCore(t *testing.T) {
 		CPU: 21.44, CPUBreakdown: []float64{13.31, 8.1, 0, 0, 78.6, 0, 0, 0}, CPUCores: []uint16{50, 8},
 		LoadAvg: [3]float64{3.411, 3.56, 3.59}, MemPct: 78.19, Mem: [4]uint64{100, 60, 30, 0}, Swap: [2]uint64{8, 2},
 		Temps: map[string]float64{"CPU": 61.26, "NAND": 33}, Fans: map[string]uint16{"fan0": 1200}, Battery: [2]uint8{100, 2},
+		SwapIO: &[2]uint64{2594, 0}, TCP: [3]uint32{23, 70, 167},
 	}
 	sample := func(f func(*hub.Stats)) *hub.SystemStats {
 		x := full
@@ -254,7 +255,7 @@ func TestDetailCore(t *testing.T) {
 		}
 		return &hub.SystemStats{Created: ago(30 * time.Second), Stats: x}
 	}
-	const fullJSON = `{"sampled_ago_s":30,"cpu_pct":21.4,"cpu_breakdown_pct":{"idle":78.6,"iowait":0,"irq":0,"nice":0,"softirq":0,"steal":0,"system":8.1,"user":13.31},"cpu_cores_pct":[50,8],"load_avg":[3.41,3.56,3.59],"mem":{"total_bytes":100,"used_bytes":60,"cache_bytes":30,"pct":78.2},"swap":{"total_bytes":8,"used_bytes":2},"temps_c":{"CPU":61.3,"NAND":33},"fans_rpm":{"fan0":1200},"battery":{"pct":100,"state":"full"}}`
+	const fullJSON = `{"sampled_ago_s":30,"cpu_pct":21.4,"cpu_breakdown_pct":{"idle":78.6,"iowait":0,"irq":0,"nice":0,"softirq":0,"steal":0,"system":8.1,"user":13.31},"cpu_cores_pct":[50,8],"load_avg":[3.41,3.56,3.59],"mem":{"total_bytes":100,"used_bytes":60,"cache_bytes":30,"pct":78.2},"swap":{"total_bytes":8,"used_bytes":2,"in_bytes_per_s":2594,"out_bytes_per_s":0},"tcp":{"established":23,"time_wait":70,"total":167},"temps_c":{"CPU":61.3,"NAND":33},"fans_rpm":{"fan0":1200},"battery":{"pct":100,"state":"full"}}`
 	tests := []struct {
 		name     string
 		sys      hub.System
@@ -270,12 +271,23 @@ func TestDetailCore(t *testing.T) {
 		{
 			name: "no sensors or battery: named as not collected", sys: up,
 			latest: sample(func(x *hub.Stats) { x.Temps, x.Fans, x.Battery = nil, nil, [2]uint8{} }),
-			want:   `{"sampled_ago_s":30,"cpu_pct":21.4,"cpu_breakdown_pct":{"idle":78.6,"iowait":0,"irq":0,"nice":0,"softirq":0,"steal":0,"system":8.1,"user":13.31},"cpu_cores_pct":[50,8],"load_avg":[3.41,3.56,3.59],"mem":{"total_bytes":100,"used_bytes":60,"cache_bytes":30,"pct":78.2},"swap":{"total_bytes":8,"used_bytes":2},"absent":["battery: not reported by this host","fans: not reported by this host","temperatures: not reported by this host"]}`,
+			want:   `{"sampled_ago_s":30,"cpu_pct":21.4,"cpu_breakdown_pct":{"idle":78.6,"iowait":0,"irq":0,"nice":0,"softirq":0,"steal":0,"system":8.1,"user":13.31},"cpu_cores_pct":[50,8],"load_avg":[3.41,3.56,3.59],"mem":{"total_bytes":100,"used_bytes":60,"cache_bytes":30,"pct":78.2},"swap":{"total_bytes":8,"used_bytes":2,"in_bytes_per_s":2594,"out_bytes_per_s":0},"tcp":{"established":23,"time_wait":70,"total":167},"absent":["battery: not reported by this host","fans: not reported by this host","temperatures: not reported by this host"]}`,
 		},
 		{
 			name: "old agent: no byte memory, short breakdown", sys: up,
 			latest: sample(func(x *hub.Stats) { x.Mem, x.CPUBreakdown = [4]uint64{}, []float64{1, 2} }),
-			want:   `{"sampled_ago_s":30,"cpu_pct":21.4,"cpu_cores_pct":[50,8],"load_avg":[3.41,3.56,3.59],"swap":{"total_bytes":8,"used_bytes":2},"temps_c":{"CPU":61.3,"NAND":33},"fans_rpm":{"fan0":1200},"battery":{"pct":100,"state":"full"},"absent":["memory: agent older than 0.21.1 reports no byte counts"]}`,
+			want:   `{"sampled_ago_s":30,"cpu_pct":21.4,"cpu_cores_pct":[50,8],"load_avg":[3.41,3.56,3.59],"swap":{"total_bytes":8,"used_bytes":2,"in_bytes_per_s":2594,"out_bytes_per_s":0},"tcp":{"established":23,"time_wait":70,"total":167},"temps_c":{"CPU":61.3,"NAND":33},"fans_rpm":{"fan0":1200},"battery":{"pct":100,"state":"full"},"absent":["memory: agent older than 0.21.1 reports no byte counts"]}`,
+		},
+		{
+			name: "no TCP or swap I/O (not Linux, or an agent before 0.22.0): named as not reported", sys: up,
+			latest: sample(func(x *hub.Stats) { x.SwapIO, x.TCP = nil, [3]uint32{} }),
+			want: strings.Replace(
+				strings.Replace(fullJSON, `,"in_bytes_per_s":2594,"out_bytes_per_s":0},"tcp":{"established":23,"time_wait":70,"total":167}`, `}`, 1),
+				`"state":"full"}}`, `"state":"full"},"absent":["swap I/O: not reported by this host","tcp: not reported by this host"]}`, 1),
+		},
+		{
+			name: "idle swap I/O is zero, not absent", sys: up, latest: sample(func(x *hub.Stats) { x.SwapIO = &[2]uint64{} }),
+			want: strings.Replace(fullJSON, `"in_bytes_per_s":2594`, `"in_bytes_per_s":0`, 1),
 		},
 		{
 			name: "ZFS ARC shown when present", sys: up, latest: sample(func(x *hub.Stats) { x.Mem[3] = 7 }),
@@ -313,6 +325,7 @@ func TestOSName(t *testing.T) {
 		{name: "macOS by code", d: hub.SystemDetails{OS: hub.OSDarwin}, want: "macOS"},
 		{name: "Windows by code", d: hub.SystemDetails{OS: hub.OSWindows}, want: "Windows"},
 		{name: "FreeBSD by code", d: hub.SystemDetails{OS: hub.OSFreeBSD}, want: "FreeBSD"},
+		{name: "OpenBSD by code", d: hub.SystemDetails{OS: hub.OSOpenBSD}, want: "OpenBSD"},
 		{name: "a code Beszel does not define", d: hub.SystemDetails{OS: 9}, want: "unknown (os 9)"},
 	}
 	for _, tt := range tests {

@@ -59,6 +59,31 @@ func TestDetailNetwork(t *testing.T) {
 			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"wifi_rssi_dbm":{"en0":-52},"absent":["monitors: none configured for this server"]}`,
 		},
 		{
+			name: "interface errors and discards: events in this sample, zeros omitted, unknown interfaces ignored", sys: up,
+			latest: sample(func(x *hub.Stats) {
+				x.Interfaces = map[string][4]uint64{"eth0": {1, 2, 3, 4}, "wg0": {5, 6, 7, 8}}
+				x.NICErrors = map[string][4]uint64{"eth0": {3, 1, 0, 9}, "wg0": {}, "gone0": {1, 1, 1, 1}}
+			}),
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"interfaces":[{"name":"eth0","sent_bytes_per_s":1,"recv_bytes_per_s":2,"total_sent_bytes":3,"total_recv_bytes":4,"errors_sent":3,"errors_recv":1,"discards_recv":9},{"name":"wg0","sent_bytes_per_s":5,"recv_bytes_per_s":6,"total_sent_bytes":7,"total_recv_bytes":8}],"absent":["wifi: no WiFi interface","monitors: none configured for this server"]}`,
+		},
+		{
+			name: "wifi access point and Windows profile", latest: sample(func(x *hub.Stats) { x.WiFi = map[string]int8{"wlan0": -60, "Wi-Fi": -48, "en0": -52} }),
+			sys: func() hub.System {
+				s := up
+				s.Info.WiFi = map[string]hub.WiFiInfo{"wlan0": {AP: true}, "Wi-Fi": {Profile: "Office"}, "en0": {}}
+				return s
+			}(),
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"wifi_rssi_dbm":{"Wi-Fi":-48,"en0":-52,"wlan0":-60},"wifi_access_points":["wlan0"],"wifi_profiles":{"Wi-Fi":"Office"},"absent":["monitors: none configured for this server"]}`,
+		},
+		{
+			name: "monitor name, IP version and accepted status codes", sys: up, latest: sample(nil),
+			monitors: []hub.Monitor{
+				mon("https://a.example.com/", func(m *hub.Monitor) { m.Name, m.IPVersion, m.StatusCodes = "Status page", 6, "200-299,401" }),
+				mon("https://b.example.com/", func(m *hub.Monitor) { m.IPVersion = 4 }),
+			},
+			want: `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"monitors":[{"name":"Status page","target":"https://a.example.com/","protocol":"http","ip_version":6,"accepted_status":"200-299,401","enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":0,"checked_ago_s":40},{"target":"https://b.example.com/","protocol":"http","ip_version":4,"enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":0,"checked_ago_s":40}],"absent":["wifi: no WiFi interface"]}`,
+		},
+		{
 			name: "healthy monitor: ms latency, cert days, check age", sys: up, latest: sample(nil),
 			monitors: []hub.Monitor{mon("https://a.example.com/", func(m *hub.Monitor) { m.CertInfo = expires(60*24*time.Hour + time.Hour) })},
 			want:     `{"sampled_ago_s":30,"sent_bytes_per_s":0,"recv_bytes_per_s":0,"monitors":[{"target":"https://a.example.com/","protocol":"http","enabled":true,"interval_s":60,"latency_ms":199.1,"latency_avg_1h_ms":149.6,"latency_max_1h_ms":300,"loss_1h_pct":0,"cert":{"days_left":60,"issuer":"WE1"},"checked_ago_s":40}],"absent":["wifi: no WiFi interface"]}`,
@@ -138,6 +163,24 @@ func TestDetailDisk(t *testing.T) {
 		{
 			name: "root then extras by name; no size means no pct", sys: up, latest: disks,
 			want: `{"sampled_ago_s":30,"filesystems":[{"name":"/","total_gib":74.96,"used_gib":28.84,"pct":38.5,"read_bytes_per_s":0,"write_bytes_per_s":314572,"io_util_pct":0.4},{"name":"/mnt/b","total_gib":0,"used_gib":0,"read_bytes_per_s":0,"write_bytes_per_s":0},{"name":"/mnt/media","total_gib":100,"used_gib":91.26,"pct":91.3,"read_bytes_per_s":5,"write_bytes_per_s":6}],"absent":["pools: no ZFS or btrfs pools","smart: no SMART data reported"]}`,
+		},
+		{
+			name: "inodes of root and extra filesystems; a filesystem without them omits them", sys: up,
+			latest: sample(func(x *hub.Stats) {
+				x.InodesTotal, x.InodesUsed = 4967840, 1019647
+				x.ExtraFs = map[string]hub.FsStats{"/mnt/media": {TotalGB: 100, UsedGB: 50, InodesTotal: 1000, InodesUsed: 250}, "/mnt/zfs": {TotalGB: 10, UsedGB: 1}}
+			}),
+			want: `{"sampled_ago_s":30,"filesystems":[{"name":"/","total_gib":0,"used_gib":0,"pct":0,"read_bytes_per_s":0,"write_bytes_per_s":0,"inodes_pct":20.52,"inodes_used":1019647,"inodes_total":4967840},{"name":"/mnt/media","total_gib":100,"used_gib":50,"pct":50,"read_bytes_per_s":0,"write_bytes_per_s":0,"inodes_pct":25,"inodes_used":250,"inodes_total":1000},{"name":"/mnt/zfs","total_gib":10,"used_gib":1,"pct":10,"read_bytes_per_s":0,"write_bytes_per_s":0}],"absent":["pools: no ZFS or btrfs pools","smart: no SMART data reported"]}`,
+		},
+		{
+			name: "scrub progress only while scanning", sys: up, latest: sample(nil),
+			pools: []hub.ZfsPool{
+				pool("a", func(p *hub.ZfsPool) { p.Scrub = &hub.Scrub{State: "SCANNING", Progress: "10.00%"} }),
+				pool("b:1234", func(p *hub.ZfsPool) {
+					p.DisplayName, p.Scrub = "btrfs-data", &hub.Scrub{State: "FINISHED", Progress: "100.00%", Errors: 2}
+				}),
+			},
+			want: `{"sampled_ago_s":30,"filesystems":[{"name":"/","total_gib":0,"used_gib":0,"pct":0,"read_bytes_per_s":0,"write_bytes_per_s":0}],"pools":[{"name":"a","health":"ONLINE","size_bytes":4000,"alloc_bytes":1200,"free_bytes":2800,"scrub":{"state":"SCANNING","progress":"10.00%","errors":0},"checked_ago_s":60},{"name":"btrfs-data","health":"ONLINE","size_bytes":4000,"alloc_bytes":1200,"free_bytes":2800,"scrub":{"state":"FINISHED","errors":2},"checked_ago_s":60}],"absent":["smart: no SMART data reported"]}`,
 		},
 		{
 			name: "pools: degraded first, display name, only faulty vdevs, raw sizes", sys: up, latest: sample(nil),
@@ -360,7 +403,24 @@ func TestDetailContainers(t *testing.T) {
 		},
 		{
 			name: "filter matches nothing: hint says when Beszel keeps stopped containers", sys: up, containers: three, opts: DetailOptions{Filter: "redis"},
-			want: `{"hints":["containers: no container's name or image contains \"redis\"; Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"],"section":{"counts":{"total":3,"shown":0,"truncated":false},"unhealthy":0}}`,
+			want: `{"hints":["containers: no container's name, image or stack contains \"redis\"; Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"],"section":{"counts":{"total":3,"shown":0,"truncated":false},"unhealthy":0}}`,
+		},
+		{
+			name: "disk I/O only where the agent reports it; compose stack", sys: up,
+			containers: []hub.Container{
+				ctr("db", 2, 1, func(c *hub.Container) { c.Stack, c.DiskIO, c.DiskRead, c.DiskWrite = "media", true, 1000.6, 0 }),
+				ctr("web", 1, 1, func(c *hub.Container) { c.DiskRead = 7 }), // no diskIo: an old agent's zero, not a reading
+			},
+			want: `{"hints":null,"section":{"counts":{"total":2,"shown":2,"truncated":false},"unhealthy":0,"rows":[` +
+				`{"name":"db","image":"db:1","stack":"media","status":"Up 2 hours","state":"running","health":"healthy","cpu_pct":2,"mem_bytes":1048576,"net_bytes_per_s":1500,"disk_read_bytes_per_s":1000,"disk_write_bytes_per_s":0,"age_s":20},` +
+				row("web", 1, 1048576, false) + `]}}`,
+		},
+		{
+			name: "filter matches a compose stack, ignoring case", sys: up,
+			containers: []hub.Container{ctr("db", 2, 1, func(c *hub.Container) { c.Stack = "media" }), ctr("web", 1, 1, nil)},
+			opts:       DetailOptions{Filter: "MEDIA"},
+			want: `{"hints":null,"section":{"counts":{"total":2,"shown":1,"truncated":false},"unhealthy":0,"rows":[` +
+				`{"name":"db","image":"db:1","stack":"media","status":"Up 2 hours","state":"running","health":"healthy","cpu_pct":2,"mem_bytes":1048576,"net_bytes_per_s":1500,"age_s":20}]}}`,
 		},
 		{
 			name: "kept stopped containers: crashed rows first, running before stopped, counts by state, stopped health ignored", sys: up,
@@ -518,14 +578,19 @@ func TestDetailServices(t *testing.T) {
 			want: `{"hints":["services: no unit name contains \"docker\""],"section":{"counts":{"total":4,"shown":0,"truncated":false},"failed":1}}`,
 		},
 		{
-			name: "states and subs past the known ones", sys: up,
-			services: []hub.Service{svc("a", 3, 4, 0, 0), svc("b", 5, 2, 0, 0), svc("c", 6, 5, 0, 0), svc("d", 4, 1, 0, 0)},
-			opts:     DetailOptions{Sort: SortName},
-			want: `{"hints":null,"section":{"counts":{"total":4,"shown":4,"truncated":false},"failed":0,"rows":[` +
+			name: "states and subs, timer subs, and values past the known ones", sys: up,
+			services: []hub.Service{
+				svc("a", 3, 4, 0, 0), svc("b", 5, 2, 0, 0), svc("c", 6, 7, 0, 0), svc("d", 4, 1, 0, 0),
+				svc("e.timer", 0, 5, 0, 0), svc("f.timer", 1, 6, 0, 0),
+			},
+			opts: DetailOptions{Sort: SortName},
+			want: `{"hints":null,"section":{"counts":{"total":6,"shown":6,"truncated":false},"failed":0,"rows":[` +
 				`{"name":"a","state":"activating","sub":"unknown","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0},` +
 				`{"name":"b","state":"reloading","sub":"exited","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0},` +
 				`{"name":"c","state":"unknown","sub":"unknown","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0},` +
-				`{"name":"d","state":"deactivating","sub":"running","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0}]}}`,
+				`{"name":"d","state":"deactivating","sub":"running","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0},` +
+				`{"name":"e.timer","state":"active","sub":"waiting","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0},` +
+				`{"name":"f.timer","state":"inactive","sub":"elapsed","cpu_pct":0,"mem_bytes":0,"mem_peak_bytes":0}]}}`,
 		},
 		{
 			name: "none on this host", sys: up, services: units[4:],
@@ -593,6 +658,20 @@ func TestDetailUpdates(t *testing.T) {
 			want:     `{"total":4,"security":2,"manager":"dnf","checked_ago_s":2400,"packages":[{"name":"curl","current":"8.1","available":"8.2","security":true},{"name":"openssl","current":"3.5.1","available":"3.5.2","security":true},{"name":"vim","current":"9.1","available":"9.2"},{"name":"Zsh","available":"5.3"}]}`,
 		},
 		{
+			// Beszel 0.22.0 lists apt packages held back by a phased rollout
+			// but leaves them out of its counts: they cannot be installed yet.
+			name: "phased packages: listed last, counted apart, not in total or security", sys: up,
+			packages: &hub.PackageUpdates{Manager: "apt", CheckedAt: checked, SecurityKnown: true, Packages: []hub.Package{
+				{Name: "ubuntu-drivers", Available: "1.2", Phased: true},
+				{Name: "vim", Current: "9.1", Available: "9.2"},
+				{Name: "libssl", Available: "3.6", Security: true, Phased: true},
+				{Name: "curl", Current: "8.1", Available: "8.2", Security: true},
+			}},
+			want: `{"total":2,"security":1,"phased":2,"manager":"apt","checked_ago_s":2400,"packages":[` +
+				`{"name":"curl","current":"8.1","available":"8.2","security":true},{"name":"vim","current":"9.1","available":"9.2"},` +
+				`{"name":"libssl","available":"3.6","security":true,"phased":true},{"name":"ubuntu-drivers","available":"1.2","phased":true}]}`,
+		},
+		{
 			name: "a security package already first stays first", sys: up,
 			packages: &hub.PackageUpdates{Manager: "dnf", CheckedAt: checked, SecurityKnown: true, Packages: []hub.Package{pkgs[3], pkgs[0]}},
 			want:     `{"total":2,"security":1,"manager":"dnf","checked_ago_s":2400,"packages":[{"name":"curl","current":"8.1","available":"8.2","security":true},{"name":"vim","current":"9.1","available":"9.2"}]}`,
@@ -634,6 +713,10 @@ func TestDetailUpdates(t *testing.T) {
 		{
 			name: "live call failed: counts from the systems row", sys: withPU(12, 3), readErr: errors.New("HTTP 500"),
 			want: `{"unavailable":"could not ask the agent for the package list: HTTP 500","total":12,"security":3}`,
+		},
+		{
+			name: "live call failed: phased count from the systems row", sys: withPU(12, 3, 2), readErr: errors.New("HTTP 500"),
+			want: `{"unavailable":"could not ask the agent for the package list: HTTP 500","total":12,"security":3,"phased":2}`,
 		},
 		{
 			name: "live call failed, total only", sys: withPU(12), readErr: errors.New("HTTP 500"),

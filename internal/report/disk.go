@@ -30,6 +30,20 @@ type Filesystem struct {
 	ReadBytesPerS  uint64   `json:"read_bytes_per_s"`
 	WriteBytesPerS uint64   `json:"write_bytes_per_s"`
 	IOUtilPct      *float64 `json:"io_util_pct,omitempty"`
+	// Inodes are absent where the filesystem has no fixed count (ZFS) or
+	// the agent is older than Beszel 0.22.0.
+	InodesPct   *float64 `json:"inodes_pct,omitempty"`
+	InodesUsed  uint64   `json:"inodes_used,omitempty"`
+	InodesTotal uint64   `json:"inodes_total,omitempty"`
+}
+
+// withInodes adds inode use to a filesystem row.
+func (f Filesystem) withInodes(total, used float64) Filesystem {
+	if total > 0 {
+		// 2 decimals, as Beszel's own: a huge APFS inode count makes real use 0.03%.
+		f.InodesPct, f.InodesUsed, f.InodesTotal = round(used/total*100, 2), uint64(used), uint64(total)
+	}
+	return f
 }
 
 // PoolRow is a ZFS or btrfs pool.
@@ -49,8 +63,9 @@ type PoolRow struct {
 
 // Scrub is a pool's last scrub.
 type Scrub struct {
-	State  string `json:"state"`
-	Errors uint64 `json:"errors"`
+	State    string `json:"state"`
+	Progress string `json:"progress,omitempty"` // e.g. "10.00%", while SCANNING only
+	Errors   uint64 `json:"errors"`
 }
 
 // VdevRow is a pool device with a fault.
@@ -93,7 +108,7 @@ func disk(in DetailInput) *Disk {
 			Name: "/", TotalGiB: round(x.DiskGB, 2), UsedGiB: round(x.DiskUsedGB, 2), Pct: round(x.DiskPct, 1),
 			ReadBytesPerS: x.DiskIO[0], WriteBytesPerS: x.DiskIO[1], IOUtilPct: ioUtil(x.DiskIOStats),
 		}
-		d.Filesystems = append(d.Filesystems, root)
+		d.Filesystems = append(d.Filesystems, root.withInodes(x.InodesTotal, x.InodesUsed))
 		for _, name := range slices.Sorted(maps.Keys(x.ExtraFs)) {
 			fs := x.ExtraFs[name]
 			row := Filesystem{
@@ -103,7 +118,7 @@ func disk(in DetailInput) *Disk {
 			if fs.TotalGB > 0 {
 				row.Pct = round(fs.UsedGB/fs.TotalGB*100, 1)
 			}
-			d.Filesystems = append(d.Filesystems, row)
+			d.Filesystems = append(d.Filesystems, row.withInodes(fs.InodesTotal, fs.InodesUsed))
 		}
 	}
 
@@ -149,6 +164,9 @@ func poolRow(in DetailInput, p hub.ZfsPool) PoolRow {
 	}
 	if p.Scrub != nil {
 		row.Scrub = &Scrub{State: p.Scrub.State, Errors: p.Scrub.Errors}
+		if p.Scrub.State == "SCANNING" {
+			row.Scrub.Progress = p.Scrub.Progress
+		}
 	}
 	for _, v := range p.Vdevs {
 		if v.State != "ONLINE" || v.ReadErrs+v.WriteErrs+v.ChecksumErrs > 0 {

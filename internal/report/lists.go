@@ -82,14 +82,19 @@ type Containers struct {
 type ContainerRow struct {
 	Name         string   `json:"name"`
 	Image        string   `json:"image"`
-	Status       string   `json:"status"` // Docker's text, e.g. "Up 3 days"
-	State        string   `json:"state"`  // running, stopped or crashed; see hub.Container.State
-	Health       string   `json:"health"` // none, starting, healthy, unhealthy or unknown
+	Stack        string   `json:"stack,omitempty"` // Compose project or Swarm stack; Beszel 0.22.0+
+	Status       string   `json:"status"`          // Docker's text, e.g. "Up 3 days"
+	State        string   `json:"state"`           // running, stopped or crashed; see hub.Container.State
+	Health       string   `json:"health"`          // none, starting, healthy, unhealthy or unknown
 	CPUPct       *float64 `json:"cpu_pct,omitempty"`
 	MemBytes     uint64   `json:"mem_bytes"`
 	NetBytesPerS uint64   `json:"net_bytes_per_s"`
-	AgeS         int64    `json:"age_s"`
-	Problems     []Code   `json:"problems,omitempty"`
+	// Disk I/O is absent where the agent cannot read it (before 0.22.0, or a
+	// runtime without block I/O stats).
+	DiskReadBytesPerS  *uint64 `json:"disk_read_bytes_per_s,omitempty"`
+	DiskWriteBytesPerS *uint64 `json:"disk_write_bytes_per_s,omitempty"`
+	AgeS               int64   `json:"age_s"`
+	Problems           []Code  `json:"problems,omitempty"`
 }
 
 // Services is Beszel's Services tab: systemd units.
@@ -153,9 +158,12 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 		}
 		state := c.State()
 		row := ContainerRow{
-			Name: c.Name, Image: c.Image, Status: c.Status, State: string(state), Health: c.Health.String(),
+			Name: c.Name, Image: c.Image, Stack: c.Stack, Status: c.Status, State: string(state), Health: c.Health.String(),
 			CPUPct: round(c.CPU, 2), MemBytes: uint64(c.MemoryMiB * mib), NetBytesPerS: uint64(c.NetBytes),
 			AgeS: ageS(in.Now, time.UnixMilli(c.Updated)),
+		}
+		if c.DiskIO {
+			row.DiskReadBytesPerS, row.DiskWriteBytesPerS = new(uint64(c.DiskRead)), new(uint64(c.DiskWrite))
 		}
 		if code := containerProblem(c); code != "" {
 			row.Problems = []Code{code}
@@ -180,14 +188,16 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 	slices.Sort(out.Gone)
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "containers", func(r ContainerRow) listKey {
-		return listKey{r.Name, r.Image, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.State != string(hub.ContainerRunning)}
+		return listKey{r.Name, []string{r.Image, r.Stack}, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.State != string(hub.ContainerRunning)}
 	})
 	const kept = "Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"
 	switch {
 	case len(all) == 0 && len(out.Gone) == 0:
 		out.Absent = []string{"containers: none reported; " + kept}
-	case o.Filter != "" && len(out.Gone) == 0 && !slices.ContainsFunc(all, func(r ContainerRow) bool { return matches(r.Name, o.Filter) || matches(r.Image, o.Filter) }):
-		hint = fmt.Sprintf("containers: no container's name or image contains %q; %s", o.Filter, kept)
+	case o.Filter != "" && len(out.Gone) == 0 && !slices.ContainsFunc(all, func(r ContainerRow) bool {
+		return matches(r.Name, o.Filter) || matches(r.Image, o.Filter) || matches(r.Stack, o.Filter)
+	}):
+		hint = fmt.Sprintf("containers: no container's name, image or stack contains %q; %s", o.Filter, kept)
 	}
 	return out, hint
 }
@@ -221,7 +231,7 @@ func services(in DetailInput, o DetailOptions) (*Services, string) {
 	out := &Services{Failed: &failed}
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "services", func(r ServiceRow) listKey {
-		return listKey{r.Name, "", deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, false}
+		return listKey{r.Name, nil, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, false}
 	})
 	if o.Filter != "" && !slices.ContainsFunc(all, func(r ServiceRow) bool { return matches(r.Name, o.Filter) }) {
 		hint = fmt.Sprintf("services: no unit name contains %q", o.Filter)
@@ -232,7 +242,7 @@ func services(in DetailInput, o DetailOptions) (*Services, string) {
 // listKey is what the list knobs look at in a row.
 type listKey struct {
 	name     string
-	image    string // a container's image, which filter also matches
+	also     []string // other text filter matches: a container's image and stack
 	cpu, mem float64
 	problem  bool
 	stopped  bool // a stopped container, listed after the running ones
@@ -241,7 +251,7 @@ type listKey struct {
 /*
 pick applies the list knobs to one section's rows.
 
-Filter (on name, or a container's image) and problems_only drop rows first. The rest are ordered problem rows
+Filter (on name, or a container's image or stack) and problems_only drop rows first. The rest are ordered problem rows
 first, then rows not stopped, then by sort (cpu and mem descending, name ascending, ties by name).
 The limit then cuts only rows without problems, so a problem is never hidden
 by the limit; when problem rows alone exceed it, all of them are kept.
@@ -253,7 +263,8 @@ func pick[T any](rows []T, o DetailOptions, what string, key func(T) listKey) ([
 	problems := 0
 	for _, r := range rows {
 		k := key(r)
-		if !matches(k.name, o.Filter) && !matches(k.image, o.Filter) || o.ProblemsOnly && !k.problem {
+		matched := matches(k.name, o.Filter) || slices.ContainsFunc(k.also, func(s string) bool { return matches(s, o.Filter) })
+		if !matched || o.ProblemsOnly && !k.problem {
 			continue
 		}
 		kept = append(kept, r)

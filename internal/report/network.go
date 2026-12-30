@@ -16,8 +16,13 @@ type Network struct {
 	RecvBytesPerS *uint64         `json:"recv_bytes_per_s,omitempty"`
 	Interfaces    []Interface     `json:"interfaces,omitempty"`
 	WiFiRSSIdBm   map[string]int8 `json:"wifi_rssi_dbm,omitempty"`
-	Monitors      []MonitorRow    `json:"monitors,omitempty"`
-	Absent        []string        `json:"absent,omitempty"` // "part: why it is missing"
+	// WiFiAPs are interfaces serving as an access point: their RSSI is the
+	// mean of their clients'. WiFiProfiles are Windows connection profiles
+	// that differ from the SSID. Both Beszel 0.22.0+.
+	WiFiAPs      []string          `json:"wifi_access_points,omitempty"`
+	WiFiProfiles map[string]string `json:"wifi_profiles,omitempty"`
+	Monitors     []MonitorRow      `json:"monitors,omitempty"`
+	Absent       []string          `json:"absent,omitempty"` // "part: why it is missing"
 }
 
 // Interface is one network interface's traffic.
@@ -27,12 +32,21 @@ type Interface struct {
 	RecvBytesPerS  uint64 `json:"recv_bytes_per_s"`
 	TotalSentBytes uint64 `json:"total_sent_bytes"` // since the interface came up
 	TotalRecvBytes uint64 `json:"total_recv_bytes"`
+	// Packet errors and discards in this sample's 60 s, not per second;
+	// Beszel 0.22.0+, zero omitted.
+	ErrorsSent   uint64 `json:"errors_sent,omitempty"`
+	ErrorsRecv   uint64 `json:"errors_recv,omitempty"`
+	DiscardsSent uint64 `json:"discards_sent,omitempty"`
+	DiscardsRecv uint64 `json:"discards_recv,omitempty"`
 }
 
 // MonitorRow is one network monitor: a probe the agent runs to a target.
 type MonitorRow struct {
+	Name           string   `json:"name,omitempty"`
 	Target         string   `json:"target"`
-	Protocol       string   `json:"protocol"` // icmp, tcp, http or dns
+	Protocol       string   `json:"protocol"`             // icmp, tcp, http or dns
+	IPVersion      int      `json:"ip_version,omitempty"` // 4 or 6; omitted for either
+	AcceptedStatus string   `json:"accepted_status,omitempty"`
 	Port           int      `json:"port,omitempty"`
 	Enabled        bool     `json:"enabled"`
 	IntervalS      int      `json:"interval_s,omitempty"`
@@ -63,17 +77,31 @@ func network(in DetailInput) *Network {
 		WiFiRSSIdBm:   x.WiFi,
 	}
 	for _, name := range slices.Sorted(maps.Keys(x.Interfaces)) {
-		v := x.Interfaces[name]
+		v, e := x.Interfaces[name], x.NICErrors[name]
 		n.Interfaces = append(n.Interfaces, Interface{
 			Name: name, SentBytesPerS: v[0], RecvBytesPerS: v[1], TotalSentBytes: v[2], TotalRecvBytes: v[3],
+			ErrorsSent: e[0], ErrorsRecv: e[1], DiscardsSent: e[2], DiscardsRecv: e[3],
 		})
+	}
+	for _, name := range slices.Sorted(maps.Keys(in.System.Info.WiFi)) {
+		w := in.System.Info.WiFi[name]
+		if w.AP {
+			n.WiFiAPs = append(n.WiFiAPs, name)
+		}
+		if w.Profile != "" {
+			if n.WiFiProfiles == nil {
+				n.WiFiProfiles = map[string]string{}
+			}
+			n.WiFiProfiles[name] = w.Profile
+		}
 	}
 	for _, m := range in.Monitors.Val {
 		if m.System != in.System.ID {
 			continue
 		}
 		row := MonitorRow{
-			Target: m.Target, Protocol: m.Protocol, Port: m.Port, Enabled: m.Enabled, IntervalS: m.Interval,
+			Name: m.Name, Target: m.Target, Protocol: m.Protocol, IPVersion: m.IPVersion, AcceptedStatus: m.StatusCodes,
+			Port: m.Port, Enabled: m.Enabled, IntervalS: m.Interval,
 			LatencyMs: msFromUs(m.Res), LatencyAvg1hMs: msFromUs(m.ResAvg1h), LatencyMax1hMs: msFromUs(m.ResMax1h),
 			Loss1hPct: round(m.Loss1h, 1),
 		}

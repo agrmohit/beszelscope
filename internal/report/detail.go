@@ -123,6 +123,7 @@ type Core struct {
 	LoadAvg         []float64          `json:"load_avg,omitempty"`
 	Mem             *Memory            `json:"mem,omitempty"`
 	Swap            *Swap              `json:"swap,omitempty"`
+	TCP             *TCP               `json:"tcp,omitempty"`
 	TempsC          map[string]float64 `json:"temps_c,omitempty"`
 	FansRPM         map[string]uint16  `json:"fans_rpm,omitempty"`
 	Battery         *Battery           `json:"battery,omitempty"`
@@ -138,10 +139,21 @@ type Memory struct {
 	Pct         *float64 `json:"pct,omitempty"`
 }
 
-// Swap is swap use in bytes.
+// Swap is swap use in bytes, and paging in bytes per second where the
+// agent reports it (Linux, Beszel 0.22.0+).
 type Swap struct {
-	TotalBytes uint64 `json:"total_bytes"`
-	UsedBytes  uint64 `json:"used_bytes"`
+	TotalBytes   uint64  `json:"total_bytes"`
+	UsedBytes    uint64  `json:"used_bytes"`
+	InBytesPerS  *uint64 `json:"in_bytes_per_s,omitempty"`
+	OutBytesPerS *uint64 `json:"out_bytes_per_s,omitempty"`
+}
+
+// TCP counts TCP sockets in the agent's network namespace (Linux, Beszel
+// 0.22.0+). Established includes close_wait; total includes listeners.
+type TCP struct {
+	Established uint32 `json:"established"`
+	TimeWait    uint32 `json:"time_wait"`
+	Total       uint32 `json:"total"`
 }
 
 // Detail builds the system_detail result for in.System.
@@ -282,7 +294,16 @@ func core(in DetailInput) *Core {
 		}
 	}
 	c.FansRPM = x.Fans
-	for part, present := range map[string]bool{"temperatures": len(x.Temps) > 0, "fans": len(x.Fans) > 0, "battery": c.Battery != nil} {
+	if io := x.SwapIO; io != nil {
+		c.Swap.InBytesPerS, c.Swap.OutBytesPerS = new(io[0]), new(io[1])
+	}
+	if t := x.TCP; t != [3]uint32{} {
+		c.TCP = &TCP{Established: t[0], TimeWait: t[1], Total: t[2]}
+	}
+	for part, present := range map[string]bool{
+		"temperatures": len(x.Temps) > 0, "fans": len(x.Fans) > 0, "battery": c.Battery != nil,
+		"swap I/O": x.SwapIO != nil, "tcp": c.TCP != nil,
+	} {
 		if !present {
 			c.Absent = append(c.Absent, part+": not reported by this host")
 		}
@@ -343,6 +364,8 @@ func osName(d hub.SystemDetails) string {
 		return "Windows"
 	case hub.OSFreeBSD:
 		return "FreeBSD"
+	case hub.OSOpenBSD:
+		return "OpenBSD"
 	default:
 		return fmt.Sprintf("unknown (os %d)", d.OS)
 	}

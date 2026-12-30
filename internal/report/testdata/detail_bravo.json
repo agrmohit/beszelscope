@@ -79,7 +79,14 @@
     },
     "swap": {
       "total_bytes": 8338268160,
-      "used_bytes": 2007920640
+      "used_bytes": 2007920640,
+      "in_bytes_per_s": 2594,
+      "out_bytes_per_s": 0
+    },
+    "tcp": {
+      "established": 23,
+      "time_wait": 70,
+      "total": 167
     },
     "absent": [
       "battery: not reported by this host",
@@ -97,7 +104,8 @@
         "sent_bytes_per_s": 56663,
         "recv_bytes_per_s": 95955,
         "total_sent_bytes": 47364376400,
-        "total_recv_bytes": 85235006299
+        "total_recv_bytes": 85235006299,
+        "discards_recv": 12
       },
       {
         "name": "tailscale0",
@@ -109,8 +117,10 @@
     ],
     "monitors": [
       {
+        "name": "Example site",
         "target": "https://example.com/",
         "protocol": "http",
+        "ip_version": 4,
         "enabled": true,
         "interval_s": 600,
         "latency_ms": 199.1,
@@ -138,7 +148,10 @@
         "pct": 40.1,
         "read_bytes_per_s": 0,
         "write_bytes_per_s": 314572,
-        "io_util_pct": 0.4
+        "io_util_pct": 0.4,
+        "inodes_pct": 20.52,
+        "inodes_used": 1019647,
+        "inodes_total": 4967840
       }
     ],
     "pools": [
@@ -205,6 +218,8 @@
         "cpu_pct": 1.15,
         "mem_bytes": 231986954,
         "net_bytes_per_s": 17770,
+        "disk_read_bytes_per_s": 4096,
+        "disk_write_bytes_per_s": 8192,
         "age_s": 31
       },
       {
@@ -309,12 +324,15 @@
       {
         "name": "gitea",
         "image": "gitea/gitea:latest",
+        "stack": "gitea",
         "status": "Up 23 hours",
         "state": "running",
         "health": "healthy",
         "cpu_pct": 0.06,
         "mem_bytes": 215786455,
         "net_bytes_per_s": 312,
+        "disk_read_bytes_per_s": 0,
+        "disk_write_bytes_per_s": 20480,
         "age_s": 31
       },
       {
