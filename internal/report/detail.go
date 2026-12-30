@@ -176,9 +176,7 @@ func Detail(in DetailInput, o DetailOptions) (DetailResult, error) {
 	}
 	s := in.System
 	fi := in.FleetInput
-	if fi.LatestStats == nil { // the summary's problems read the same sample as the sections
-		fi.LatestStats = map[string]Read[*hub.SystemStats]{s.ID: in.Latest}
-	}
+	fi.LatestStats = map[string]Read[*hub.SystemStats]{s.ID: in.Latest} // the summary's problems read the sections' sample
 	row := buildRow(fi, s)
 	out := DetailResult{
 		AsOf:     in.Now.UTC().Truncate(time.Second),

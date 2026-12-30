@@ -78,7 +78,10 @@ func guests(in DetailInput, o DetailOptions) (*Guests, string) {
 	}
 	key := func(r GuestRow) listKey {
 		also := append([]string{strconv.Itoa(r.VMID)}, r.Tags...)
-		return listKey{r.Name, also, deref(r.HostCPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.Status != "running"}
+		return listKey{
+			name: r.Name, also: also, cpu: deref(r.HostCPUPct), mem: float64(r.MemBytes),
+			problem: len(r.Problems) > 0, notRunning: r.Status != "running",
+		}
 	}
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "guests", key)

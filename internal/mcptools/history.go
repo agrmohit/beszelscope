@@ -37,15 +37,14 @@ const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub o
 	"points adds a series to plot."
 
 type historyIn struct {
-	Systems []string `json:"systems,omitempty" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
-	Tags    []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
-	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:name] and inodes[:name] (the root filesystem when no target or /, other names as system_detail disk shows them), disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, top_containers:<cpu|mem|net|disk_io>, guest:<vmid or name>, top_guests:<cpu|mem|net|disk_io>, monitor:<target or name> (the target exactly as system_detail network shows it; a target with several monitors gives one series each). swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
-	Window  string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
-	Until   string   `json:"until,omitempty" jsonschema:"End the window at this RFC3339 time, e.g. 2026-12-30T04:00:00+05:30, to look at the past; now when omitted. A past window may use coarser buckets than its name: window.note says so."`
-	// EndedAgo is the same end as a duration before now.
-	EndedAgo string `json:"ended_ago,omitempty" jsonschema:"End the window this long before now, e.g. 90m, 10h or 3d; instead of until, not with it."`
-	Points   int    `json:"points,omitempty" jsonschema:"Points per series to plot, as [age_s, value]; none when omitted."`
-	Top      int    `json:"top,omitempty" jsonschema:"Series each top_containers or top_guests metric returns, 1-20; 5 when omitted."`
+	Systems  []string `json:"systems,omitempty" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
+	Tags     []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
+	Metrics  []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:name] and inodes[:name] (the root filesystem when no target or /, other names as system_detail disk shows them), disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, top_containers:<cpu|mem|net|disk_io>, guest:<vmid or name>, top_guests:<cpu|mem|net|disk_io>, monitor:<target or name> (the target exactly as system_detail network shows it; a target with several monitors gives one series each). swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
+	Window   string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
+	Until    string   `json:"until,omitempty" jsonschema:"End the window at this RFC3339 time, e.g. 2026-12-30T04:00:00+05:30, to look at the past; now when omitted. A past window may use coarser buckets than its name: window.note says so."`
+	EndedAgo string   `json:"ended_ago,omitempty" jsonschema:"End the window this long before now, e.g. 90m, 10h or 3d; instead of until, not with it."`
+	Points   int      `json:"points,omitempty" jsonschema:"Points per series to plot, as [age_s, value]; none when omitted."`
+	Top      int      `json:"top,omitempty" jsonschema:"Series each top_containers or top_guests metric returns, 1-20; 5 when omitted."`
 }
 
 // windowEnd is when the caller wants the window to end: until (RFC3339),
@@ -131,8 +130,7 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 	if ask != nil || err != nil {
 		return ask, report.HistoryResult{}, err
 	}
-	switch n := len(picked); {
-	case n > report.MaxHistorySystems:
+	if n := len(picked); n > report.MaxHistorySystems {
 		names := make([]string, n)
 		for i, s := range picked {
 			names[i] = s.Name
@@ -145,11 +143,7 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 	// One read per system and source, whatever the number of metrics. A
 	// failed read empties only the series that need it, with a note. Each
 	// read writes its own field, so they share no lock.
-	until, end := w.End, now // a zero until is no end bound: the window ends now
-	if !until.IsZero() {
-		end = until
-	}
-	since := end.Add(-w.Span)
+	since, until := w.Bounds(now)
 	var fe fetcher
 	if slices.Contains(sources, report.SourceMonitors) {
 		read(ctx, &fe, &input.Monitors, t.d.Hub.Monitors)

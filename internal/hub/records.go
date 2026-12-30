@@ -444,16 +444,10 @@ const (
 	ContainerCrashed ContainerState = "crashed"
 )
 
-/*
-State reads the container's state from its status text, by Beszel's rules
-(container.IsStoppedStatus and IsCrashedStatus at v0.22.0).
-
-Agents keep stopped containers only with DOCKER_STOPPED_CONTAINERS=true;
-older agents send running containers only, some without a status, so an
-empty status is running. Anything not starting with "Up", or paused, is
-stopped. Crashed is restarting, dead, or exited with a code other than 0
-(clean exit) or 143 (docker stop's SIGTERM); 137 is usually an OOM kill.
-*/
+// State reads the container's state from its status text, by Beszel's rules
+// (container.IsStoppedStatus and IsCrashedStatus at v0.22.0). Empty is
+// running: older agents send running containers only, some without a status.
+// Exit 143 is docker stop's SIGTERM, so a clean stop; 137 is usually an OOM kill.
 func (c Container) State() ContainerState {
 	s := c.Status
 	switch {
@@ -749,10 +743,9 @@ func pbDate(t time.Time) string {
 	return "'" + t.UTC().Format("2006-01-02 15:04:05.000Z") + "'"
 }
 
-// statsFilter builds a filter from checked values only; no free text ever
-// reaches it. since is an already-quoted date or a bare number.
-// statsFilter selects one system's rows of type t created from since,
-// and up to until unless until is "".
+// statsFilter selects one system's rows of type t created from since, and
+// up to until unless until is "". It takes checked values only, so no free
+// text reaches it: since and until are quoted dates or bare numbers.
 func statsFilter(systemID string, t StatType, since, until string) (string, error) {
 	if err := checkID(systemID); err != nil {
 		return "", err

@@ -308,14 +308,20 @@ func worstDisk(i hub.SystemInfo) (pct float64, name string) {
 // systems.updated is the fallback: Beszel bumps it on record rewrites, so it
 // can make a long-silent system look recently down.
 func (in FleetInput) lastSeen(s hub.System) (seen time.Time, none bool) {
-	if ls := s.Info.LastSeen; ls > 0 {
-		return time.Unix(ls, 0), false
+	if ls, ok := HubLastSeen(s); ok {
+		return ls, false
 	}
 	r, ok := in.LastSeen[s.ID]
 	if !ok || r.Err != nil {
 		return s.Updated.Time, false
 	}
 	return r.Val, r.Val.IsZero()
+}
+
+// HubLastSeen is when the hub last saved data from s's agent, and whether
+// the hub stores it (Beszel 0.22.0+). Without it, lastSeen reads the stats.
+func HubLastSeen(s hub.System) (time.Time, bool) {
+	return time.Unix(s.Info.LastSeen, 0), s.Info.LastSeen > 0
 }
 
 func statusProblem(s hub.System, now, seen time.Time, none bool) []Problem {
@@ -411,6 +417,9 @@ func structural(in FleetInput, s hub.System) []Problem {
 // Discards are left out: they count harmless drops too, such as packets
 // for an unknown protocol.
 func nicErrors(counts [4]uint64) uint64 { return counts[0] + counts[1] }
+
+// nicDiscards is an interface's discarded packets, sent plus received.
+func nicDiscards(counts [4]uint64) uint64 { return counts[2] + counts[3] }
 
 // smartProblem is the problem code for a drive's SMART state, or "".
 func smartProblem(d hub.SmartDevice) Code {
