@@ -69,7 +69,7 @@ func (t *tools) fleet(ctx context.Context, req *mcp.CallToolRequest, in fleetIn)
 			continue
 		}
 		readKey(ctx, &fe, input.RecentContainers, s.ID, func(ctx context.Context) ([]hub.ContainerStats, error) {
-			return t.d.Hub.ContainerStats(ctx, s.ID, hub.Stat10m, now.Add(-time.Hour))
+			return t.d.Hub.ContainerStats(ctx, s.ID, hub.Stat10m, now.Add(-time.Hour), time.Time{})
 		})
 		readKey(ctx, &fe, input.LatestStats, s.ID, func(ctx context.Context) (*hub.SystemStats, error) { return t.latest(ctx, s.ID, now) })
 	}

@@ -38,10 +38,11 @@ type Hub interface {
 	ZfsPools(ctx context.Context) ([]hub.ZfsPool, error)
 	Monitors(ctx context.Context) ([]hub.Monitor, error)
 	SystemDetails(ctx context.Context) ([]hub.SystemDetails, error)
-	SystemStats(ctx context.Context, systemID string, t hub.StatType, since time.Time) ([]hub.SystemStats, error)
-	ContainerStats(ctx context.Context, systemID string, t hub.StatType, since time.Time) ([]hub.ContainerStats, error)
+	// The history reads take rows created from since to until; a zero until is no end.
+	SystemStats(ctx context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.SystemStats, error)
+	ContainerStats(ctx context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.ContainerStats, error)
 	LastStatsAt(ctx context.Context, systemID string) (time.Time, error)
-	MonitorStats(ctx context.Context, systemID string, t hub.StatType, since time.Time) ([]hub.MonitorStats, error)
+	MonitorStats(ctx context.Context, systemID string, t hub.StatType, since, until time.Time) ([]hub.MonitorStats, error)
 	PackageUpdates(ctx context.Context, systemID string) (hub.PackageUpdates, error)
 }
 

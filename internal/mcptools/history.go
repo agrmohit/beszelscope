@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -14,7 +16,8 @@ import (
 )
 
 // Sent to the model as the tool description; rewording changes behaviour.
-const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub over the last 1h, 12h, 24h, 7d or 30d. " +
+const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub over the last 1h, 12h, 24h, 7d or 30d, " +
+	"or over such a window ending in the past (until or ended_ago, up to 30 days back; window.note says when it uses coarser buckets). " +
 	"For each server and metric: the average, the lowest and highest bucket, the latest value, " +
 	"and coverage (the share of the window with data; gaps mean the server or agent was down). " +
 	"peak is a true per-minute maximum (cpu, mem, net, disk_io, monitor latency); " +
@@ -30,7 +33,37 @@ type historyIn struct {
 	Tags    []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
 	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, swap_io, disk[:mount], inodes[:mount], disk_io, net[:interface], net_errors[:interface], tcp, load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, monitor:<target>. swap_io, inodes, net_errors and tcp need Beszel 0.22.0 agents; swap_io and tcp are Linux only."`
 	Window  string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
-	Points  int      `json:"points,omitempty" jsonschema:"Points per series to plot, as [age_s, value]; none when omitted."`
+	Until   string   `json:"until,omitempty" jsonschema:"End the window at this RFC3339 time, e.g. 2026-12-30T04:00:00+05:30, to look at the past; now when omitted. A past window may use coarser buckets than its name: window.note says so."`
+	// EndedAgo is the same end as a duration before now.
+	EndedAgo string `json:"ended_ago,omitempty" jsonschema:"End the window this long before now, e.g. 90m, 10h or 3d; instead of until, not with it."`
+	Points   int    `json:"points,omitempty" jsonschema:"Points per series to plot, as [age_s, value]; none when omitted."`
+}
+
+// windowEnd is when the caller wants the window to end: until (RFC3339),
+// or ended_ago (a Go duration, or whole days as "3d") before now. Zero
+// means now; report.PastWindow caps a future end to now.
+func windowEnd(until, endedAgo string, now time.Time) (time.Time, error) {
+	switch {
+	case until != "" && endedAgo != "":
+		return time.Time{}, errors.New("give until or ended_ago, not both")
+	case until != "":
+		t, err := time.Parse(time.RFC3339, until)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("until %q is not an RFC3339 time such as 2026-12-30T04:00:00+05:30", until)
+		}
+		return t, nil
+	case endedAgo != "":
+		d, err := time.ParseDuration(endedAgo)
+		if days, ok := strings.CutSuffix(endedAgo, "d"); ok {
+			n, convErr := strconv.Atoi(days)
+			d, err = time.Duration(n)*24*time.Hour, convErr
+		}
+		if err != nil || d <= 0 {
+			return time.Time{}, fmt.Errorf("ended_ago %q is not a positive duration such as 90m, 10h or 3d", endedAgo)
+		}
+		return now.Add(-d), nil
+	}
+	return time.Time{}, nil
 }
 
 func addHistory(s *mcp.Server, t *tools) {
@@ -62,6 +95,13 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 	if err != nil {
 		return nil, report.HistoryResult{}, err
 	}
+	end, err := windowEnd(in.Until, in.EndedAgo, now)
+	if err != nil {
+		return nil, report.HistoryResult{}, err
+	}
+	if w, err = report.PastWindow(w, end, now); err != nil {
+		return nil, report.HistoryResult{}, err
+	}
 	if len(in.Systems) == 0 && len(in.Tags) == 0 {
 		return nil, report.HistoryResult{}, errors.New("name 1-5 servers in systems, or pick them by tags")
 	}
@@ -89,7 +129,11 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 	// One read per system and source, whatever the number of metrics. A
 	// failed read empties only the series that need it, with a note. Each
 	// read writes its own field, so they share no lock.
-	since := now.Add(-w.Span)
+	until, end := w.End, now // a zero until is no end bound: the window ends now
+	if !until.IsZero() {
+		end = until
+	}
+	since := end.Add(-w.Span)
 	var fe fetcher
 	if slices.Contains(sources, report.SourceMonitors) {
 		read(ctx, &fe, &input.Monitors, t.d.Hub.Monitors)
@@ -101,15 +145,15 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 			switch src {
 			case report.SourceStats:
 				read(ctx, &fe, &sh.Stats, func(ctx context.Context) ([]hub.SystemStats, error) {
-					return t.d.Hub.SystemStats(ctx, s.ID, w.Type, since)
+					return t.d.Hub.SystemStats(ctx, s.ID, w.Type, since, until)
 				})
 			case report.SourceContainers:
 				read(ctx, &fe, &sh.Containers, func(ctx context.Context) ([]hub.ContainerStats, error) {
-					return t.d.Hub.ContainerStats(ctx, s.ID, w.Type, since)
+					return t.d.Hub.ContainerStats(ctx, s.ID, w.Type, since, until)
 				})
 			case report.SourceMonitors:
 				read(ctx, &fe, &sh.MonitorStats, func(ctx context.Context) ([]hub.MonitorStats, error) {
-					return t.d.Hub.MonitorStats(ctx, s.ID, w.Type, since)
+					return t.d.Hub.MonitorStats(ctx, s.ID, w.Type, since, until)
 				})
 			}
 		}
