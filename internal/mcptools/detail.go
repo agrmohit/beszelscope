@@ -51,7 +51,7 @@ const latestWithin = 5 * time.Minute
 // latest reads systemID's newest 1m stats sample from the last
 // latestWithin, or nil when there is none.
 func (t *tools) latest(ctx context.Context, systemID string, now time.Time) (*hub.SystemStats, error) {
-	rows, err := t.d.Hub.SystemStats(ctx, systemID, hub.Stat1m, now.Add(-latestWithin))
+	rows, err := t.d.Hub.SystemStats(ctx, systemID, hub.Stat1m, now.Add(-latestWithin), time.Time{})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (t *tools) detail(ctx context.Context, req *mcp.CallToolRequest, in detailI
 		read(ctx, &fe, &input.Containers, t.d.Hub.Containers)
 		if up {
 			readKey(ctx, &fe, input.RecentContainers, sys.ID, func(ctx context.Context) ([]hub.ContainerStats, error) {
-				return t.d.Hub.ContainerStats(ctx, sys.ID, hub.Stat10m, now.Add(-time.Hour))
+				return t.d.Hub.ContainerStats(ctx, sys.ID, hub.Stat10m, now.Add(-time.Hour), time.Time{})
 			})
 		}
 	}

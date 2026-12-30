@@ -595,8 +595,8 @@ func (c *Client) Monitors(ctx context.Context) ([]Monitor, error) {
 }
 
 // SystemStats returns a system's samples of type t created at or after since, oldest first.
-func (c *Client) SystemStats(ctx context.Context, systemID string, t StatType, since time.Time) ([]SystemStats, error) {
-	f, err := statsFilter(systemID, t, pbDate(since))
+func (c *Client) SystemStats(ctx context.Context, systemID string, t StatType, since, until time.Time) ([]SystemStats, error) {
+	f, err := statsFilter(systemID, t, pbDate(since), optional(until, pbDate))
 	if err != nil {
 		return nil, err
 	}
@@ -627,8 +627,8 @@ func (c *Client) LastStatsAt(ctx context.Context, systemID string) (time.Time, e
 }
 
 // ContainerStats returns a system's container samples of type t created at or after since, oldest first.
-func (c *Client) ContainerStats(ctx context.Context, systemID string, t StatType, since time.Time) ([]ContainerStats, error) {
-	f, err := statsFilter(systemID, t, pbDate(since))
+func (c *Client) ContainerStats(ctx context.Context, systemID string, t StatType, since, until time.Time) ([]ContainerStats, error) {
+	f, err := statsFilter(systemID, t, pbDate(since), optional(until, pbDate))
 	if err != nil {
 		return nil, err
 	}
@@ -636,9 +636,10 @@ func (c *Client) ContainerStats(ctx context.Context, systemID string, t StatType
 }
 
 // MonitorStats returns a system's monitor samples of type t created at or after since, oldest first.
-func (c *Client) MonitorStats(ctx context.Context, systemID string, t StatType, since time.Time) ([]MonitorStats, error) {
+func (c *Client) MonitorStats(ctx context.Context, systemID string, t StatType, since, until time.Time) ([]MonitorStats, error) {
 	// network_monitor_stats.created is Unix ms, not a date.
-	f, err := statsFilter(systemID, t, strconv.FormatInt(since.UnixMilli(), 10))
+	ms := func(x time.Time) string { return strconv.FormatInt(x.UnixMilli(), 10) }
+	f, err := statsFilter(systemID, t, ms(since), optional(until, ms))
 	if err != nil {
 		return nil, err
 	}
@@ -675,12 +676,26 @@ func pbDate(t time.Time) string {
 
 // statsFilter builds a filter from checked values only; no free text ever
 // reaches it. since is an already-quoted date or a bare number.
-func statsFilter(systemID string, t StatType, since string) (string, error) {
+// statsFilter selects one system's rows of type t created from since,
+// and up to until unless until is "".
+func statsFilter(systemID string, t StatType, since, until string) (string, error) {
 	if err := checkID(systemID); err != nil {
 		return "", err
 	}
 	if !t.valid() {
 		return "", fmt.Errorf("invalid stats type %q", t)
 	}
-	return strings.Join([]string{"system='" + systemID + "'", "type='" + string(t) + "'", "created>=" + since}, " && "), nil
+	terms := []string{"system='" + systemID + "'", "type='" + string(t) + "'", "created>=" + since}
+	if until != "" {
+		terms = append(terms, "created<="+until)
+	}
+	return strings.Join(terms, " && "), nil
+}
+
+// optional formats t, or is "" for the zero time: no bound.
+func optional(t time.Time, format func(time.Time) string) string {
+	if t.IsZero() {
+		return ""
+	}
+	return format(t)
 }

@@ -2,6 +2,7 @@ package report
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,50 @@ func TestParseMetrics(t *testing.T) {
 			}
 			if err != nil || asJSON(t, sources) != asJSON(t, tt.sources) {
 				t.Fatalf("sources = %v, err = %v; want %v", sources, err, tt.sources)
+			}
+		})
+	}
+}
+
+// TestPastWindow: Beszel keeps each stats type as long as the window that
+// reads it (1m for 1h ... 480m for 30d), so a past window moves to the
+// finest type that still holds its start.
+func TestPastWindow(t *testing.T) {
+	tests := []struct {
+		window string
+		endAgo time.Duration // 0 is no end: the window ends now
+		want   string        // type, span, end age, note; or the error
+	}{
+		{window: "1h", want: "1m 1h0m0s 0s "},
+		{window: "1h", endAgo: -time.Hour, want: "1m 1h0m0s 0s "}, // a future end is now
+		{window: "1h", endAgo: 30 * time.Minute, want: "10m 1h0m0s 30m0s Beszel keeps 1m data for 1h, so this past window uses 10m buckets"},
+		{window: "1h", endAgo: 11 * time.Hour, want: "10m 1h0m0s 11h0m0s Beszel keeps 1m data for 1h, so this past window uses 10m buckets"},
+		{window: "1h", endAgo: 11*time.Hour + time.Second, want: "20m 1h0m0s 11h0m1s Beszel keeps 1m data for 1h, so this past window uses 20m buckets"},
+		{window: "12h", endAgo: 30 * time.Minute, want: "20m 12h0m0s 30m0s Beszel keeps 10m data for 12h, so this past window uses 20m buckets"},
+		{window: "24h", endAgo: time.Hour, want: "120m 24h0m0s 1h0m0s Beszel keeps 20m data for 24h, so this past window uses 120m buckets"},
+		{window: "7d", endAgo: 24 * time.Hour, want: "480m 168h0m0s 24h0m0s Beszel keeps 120m data for 7d, so this past window uses 480m buckets"},
+		{window: "30d", endAgo: 24 * time.Hour, want: "480m 696h0m0s 24h0m0s Beszel keeps 30 days of history, so this window starts 30d ago"},
+		{window: "7d", endAgo: 25 * 24 * time.Hour, want: "480m 120h0m0s 600h0m0s Beszel keeps 30 days of history, so this window starts 30d ago"},
+		{window: "1h", endAgo: 30 * 24 * time.Hour, want: "error: this window ends 30d ago, but Beszel keeps 30 days of history"},
+		{window: "24h", endAgo: 40 * 24 * time.Hour, want: "error: this window ends 40d ago, but Beszel keeps 30 days of history"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.window+" ending "+tt.endAgo.String()+" ago", func(t *testing.T) {
+			var end time.Time
+			if tt.endAgo != 0 {
+				end = now.Add(-tt.endAgo)
+			}
+			w, err := PastWindow(mustWindow(tt.window), end, now)
+			got := "error: " + fmt.Sprint(err)
+			if err == nil {
+				endAgo := time.Duration(0)
+				if !w.End.IsZero() {
+					endAgo = now.Sub(w.End)
+				}
+				got = fmt.Sprintf("%s %s %s %s", w.Type, w.Span, endAgo, w.Note)
+			}
+			if got != tt.want {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
 			}
 		})
 	}
@@ -510,6 +555,21 @@ func TestHistoryEnvelope(t *testing.T) {
 		`{"system":"db","metric":"cpu","unit":"pct","buckets":0,"expected_buckets":60,"coverage_pct":0,"note":"no samples in this window"},` +
 		`{"system":"web","metric":"cpu","unit":"pct","avg":9,"min_bucket_avg":9,"peak":9,"high_ago_s":60,"last":9,"last_ago_s":60,"buckets":1,"expected_buckets":60,"coverage_pct":2}]}`
 	if got := asJSON(t, r); got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+}
+
+func TestHistoryPastWindowRef(t *testing.T) {
+	w, err := PastWindow(mustWindow("1h"), now.Add(-3*time.Hour), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := History(HistoryInput{Now: now, Window: w}, HistoryOptions{Metrics: metrics(t, "cpu")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"span_s":3600,"resolution_s":600,"end_ago_s":10800,"note":"Beszel keeps 1m data for 1h, so this past window uses 10m buckets"}`
+	if got := asJSON(t, r.Window); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }

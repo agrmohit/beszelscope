@@ -118,31 +118,31 @@ func TestDecodesFixtures(t *testing.T) {
 			}
 		}},
 		{"system stats 1m", "hub/system_stats_bravo_1m.json", func(t *testing.T, c *Client, want int) {
-			r, err := c.SystemStats(t.Context(), bravoID, Stat1m, since)
+			r, err := c.SystemStats(t.Context(), bravoID, Stat1m, since, time.Time{})
 			if err != nil || len(r) != want || r[0].Stats.Mem[0] == 0 || r[0].Created.IsZero() {
 				t.Errorf("got %d samples, err %v", len(r), err)
 			}
 		}},
 		{"system stats 480m rollups keep a max", "hub/system_stats_bravo_480m.json", func(t *testing.T, c *Client, want int) {
-			r, err := c.SystemStats(t.Context(), bravoID, Stat480m, since)
+			r, err := c.SystemStats(t.Context(), bravoID, Stat480m, since, time.Time{})
 			if err != nil || len(r) != want || r[len(r)-1].Stats.MaxCPU == 0 {
 				t.Errorf("got %d samples, err %v", len(r), err)
 			}
 		}},
 		{"container stats", "hub/container_stats_bravo_1m.json", func(t *testing.T, c *Client, want int) {
-			r, err := c.ContainerStats(t.Context(), bravoID, Stat1m, since)
+			r, err := c.ContainerStats(t.Context(), bravoID, Stat1m, since, time.Time{})
 			if err != nil || len(r) != want || len(r[0].Stats) == 0 || r[0].Stats[0].Name == "" {
 				t.Errorf("got %d samples, err %v", len(r), err)
 			}
 		}},
 		{"monitor stats", "hub/network_monitor_stats_bravo_10m.json", func(t *testing.T, c *Client, want int) {
-			r, err := c.MonitorStats(t.Context(), bravoID, Stat10m, since)
+			r, err := c.MonitorStats(t.Context(), bravoID, Stat10m, since, time.Time{})
 			if err != nil || len(r) != want || r[0].Created == 0 || r[0].Total == 0 {
 				t.Errorf("got %d samples, err %v", len(r), err)
 			}
 		}},
 		{"down system has no latest sample", "hub/system_stats_latest_alpha.json", func(t *testing.T, c *Client, want int) {
-			r, err := c.SystemStats(t.Context(), "f00000000000001", Stat1m, since)
+			r, err := c.SystemStats(t.Context(), "f00000000000001", Stat1m, since, time.Time{})
 			if err != nil || len(r) != want || want != 0 {
 				t.Errorf("got %d samples, want 0, err %v", len(r), err)
 			}
@@ -205,7 +205,7 @@ func TestRequestShape(t *testing.T) {
 		{
 			name: "system stats with date filter",
 			call: func(ctx context.Context, c *Client) error {
-				_, err := c.SystemStats(ctx, bravoID, Stat20m, since)
+				_, err := c.SystemStats(ctx, bravoID, Stat20m, since, time.Time{})
 				return err
 			},
 			wantPath:   "/api/collections/system_stats/records",
@@ -234,11 +234,42 @@ func TestRequestShape(t *testing.T) {
 		{
 			name: "monitor stats filter on unix ms",
 			call: func(ctx context.Context, c *Client) error {
-				_, err := c.MonitorStats(ctx, bravoID, Stat1m, since)
+				_, err := c.MonitorStats(ctx, bravoID, Stat1m, since, time.Time{})
 				return err
 			},
 			wantPath:   "/api/collections/network_monitor_stats/records",
 			wantFilter: "system='f00000000000004' && type='1m' && created>=1793394000000",
+			wantSort:   "created",
+			wantFields: "monitor,system,type,created,total_count,success_count,res_sum,res_min,res_max",
+		},
+		{
+			name: "a past window bounds system stats on both ends",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.SystemStats(ctx, bravoID, Stat10m, since, since.Add(time.Hour))
+				return err
+			},
+			wantPath:   "/api/collections/system_stats/records",
+			wantFilter: "system='f00000000000004' && type='10m' && created>='2026-10-30 21:00:00.000Z' && created<='2026-10-30 22:00:00.000Z'",
+			wantSort:   "created", wantFields: "system,type,created,stats",
+		},
+		{
+			name: "a past window bounds container stats on both ends",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.ContainerStats(ctx, bravoID, Stat10m, since, since.Add(time.Hour))
+				return err
+			},
+			wantPath:   "/api/collections/container_stats/records",
+			wantFilter: "system='f00000000000004' && type='10m' && created>='2026-10-30 21:00:00.000Z' && created<='2026-10-30 22:00:00.000Z'",
+			wantSort:   "created", wantFields: "system,type,created,stats",
+		},
+		{
+			name: "a past window bounds monitor stats in unix ms",
+			call: func(ctx context.Context, c *Client) error {
+				_, err := c.MonitorStats(ctx, bravoID, Stat10m, since, since.Add(time.Hour))
+				return err
+			},
+			wantPath:   "/api/collections/network_monitor_stats/records",
+			wantFilter: "system='f00000000000004' && type='10m' && created>=1793394000000 && created<=1793397600000",
 			wantSort:   "created",
 			wantFields: "monitor,system,type,created,total_count,success_count,res_sum,res_min,res_max",
 		},
@@ -491,9 +522,9 @@ func TestRejectsUnsafeFilterInput(t *testing.T) {
 				reqs.Add(1)
 				_, _ = w.Write([]byte(`{"items":[]}`))
 			}))
-			_, err1 := c.SystemStats(t.Context(), tt.id, tt.typ, since)
-			_, err2 := c.ContainerStats(t.Context(), tt.id, tt.typ, since)
-			_, err3 := c.MonitorStats(t.Context(), tt.id, tt.typ, since)
+			_, err1 := c.SystemStats(t.Context(), tt.id, tt.typ, since, time.Time{})
+			_, err2 := c.ContainerStats(t.Context(), tt.id, tt.typ, since, time.Time{})
+			_, err3 := c.MonitorStats(t.Context(), tt.id, tt.typ, since, time.Time{})
 			if err1 == nil || err2 == nil || err3 == nil || reqs.Load() != 0 {
 				t.Errorf("errs %v / %v / %v after %d requests; want 3 errors and no request", err1, err2, err3, reqs.Load())
 			}

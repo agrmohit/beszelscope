@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMetricHistoryErrors(t *testing.T) {
@@ -38,6 +42,25 @@ func TestMetricHistoryErrors(t *testing.T) {
 		{
 			name: "unknown monitor lists the valid ones", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"monitor:https://nope/"}},
 			wantErr: `bravo has no network monitor "https://nope/"; valid: https://example.com/`,
+		},
+		{
+			name: "until and ended_ago both", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "until": "2026-10-30T20:00:00Z", "ended_ago": "1h"},
+			wantErr: "give until or ended_ago, not both", unread: []string{"Systems"},
+		},
+		{
+			name: "until not RFC3339", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "until": "yesterday"},
+			wantErr: `until "yesterday" is not an RFC3339 time`, unread: []string{"Systems"},
+		},
+		{
+			name: "ended_ago not a duration", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "ten hours"},
+			wantErr: `ended_ago "ten hours" is not a positive duration such as 90m, 10h or 3d`, unread: []string{"Systems"},
+		},
+		{name: "ended_ago negative", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "-1h"}, wantErr: `ended_ago "-1h" is not a positive duration`},
+		{name: "ended_ago zero", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "0d"}, wantErr: `ended_ago "0d" is not a positive duration`},
+		{name: "ended_ago in bad days", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "1.5d"}, wantErr: `ended_ago "1.5d" is not a positive duration`},
+		{
+			name: "a window ending past Beszel's retention", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "ended_ago": "31d"},
+			wantErr: "this window ends 31d ago, but Beszel keeps 30 days of history", unread: []string{"Systems"},
 		},
 		{name: "neither systems nor tags", args: map[string]any{"metrics": []any{"cpu"}}, wantErr: "name 1-5 servers in systems, or pick them by tags", unread: []string{"Systems"}},
 		{name: "unknown tag", args: map[string]any{"tags": []any{"db"}, "metrics": []any{"cpu"}}, wantErr: `no system has tag "db"; known tags: home, laptop, Prod, vps`},
@@ -78,6 +101,64 @@ func TestMetricHistoryErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMetricHistoryPastWindow: a past window reads the stats type that
+// still holds its start, bounded on both ends, and says so.
+func TestMetricHistoryPastWindow(t *testing.T) {
+	tests := []struct {
+		name string
+		end  map[string]any
+		want string // the read, then the window block
+	}{
+		{name: "no end", want: `1m -1h0m0s open {"resolution_s":60,"span_s":3600}`},
+		{
+			name: "ended_ago", end: map[string]any{"ended_ago": "3h"},
+			want: `10m -4h0m0s -3h0m0s {"end_ago_s":10800,"note":"Beszel keeps 1m data for 1h, so this past window uses 10m buckets","resolution_s":600,"span_s":3600}`,
+		},
+		{
+			name: "until, any time zone", end: map[string]any{"until": captured.Add(-3 * time.Hour).In(time.FixedZone("IST", 19800)).Format(time.RFC3339)},
+			want: `10m -4h0m0s -3h0m0s {"end_ago_s":10800,"note":"Beszel keeps 1m data for 1h, so this past window uses 10m buckets","resolution_s":600,"span_s":3600}`,
+		},
+		{name: "a future until is now", end: map[string]any{"until": captured.Add(time.Hour).Format(time.RFC3339)}, want: `1m -1h0m0s open {"resolution_s":60,"span_s":3600}`},
+		{name: "whole days", end: map[string]any{"ended_ago": "2d"}, want: `120m -49h0m0s -48h0m0s {"end_ago_s":172800,"note":"Beszel keeps 1m data for 1h, so this past window uses 120m buckets","resolution_s":7200,"span_s":3600}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			h := fixtureHub(t)
+			args := map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "window": "1h"}
+			maps.Copy(args, tt.end)
+			res := callTool(t, connect(t, h, nil).cs, "metric_history", args, nil)
+			if res.IsError {
+				t.Fatalf("tool error: %s", text(res))
+			}
+			if len(h.ranges) != 1 {
+				t.Fatalf("want one SystemStats read, got %+v", h.ranges)
+			}
+			r, until := h.ranges[0], "open"
+			if !r.until.IsZero() {
+				until = r.until.Sub(captured).String()
+			}
+			if got := fmt.Sprintf("%s %s %s %s", r.t, r.since.Sub(captured), until, windowBlock(t, res)); got != tt.want {
+				t.Errorf("got  %s\nwant %s", got, tt.want)
+			}
+		})
+	}
+}
+
+// windowBlock is a metric_history result's window block as JSON, keys sorted.
+func windowBlock(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	var out struct {
+		Window map[string]any `json:"window"`
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := json.Marshal(out.Window)
+	return string(w)
 }
 
 // TestMetricHistoryReads: one read per system and source, of the window's

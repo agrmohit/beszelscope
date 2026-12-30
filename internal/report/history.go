@@ -18,15 +18,17 @@ type Window struct {
 	Type   hub.StatType
 	Span   time.Duration
 	Bucket time.Duration
+	End    time.Time // zero: the window ends now
+	Note   string    // why a past window has coarser buckets or a shorter span
 }
 
 // Windows lists the ranges metric_history accepts, shortest first.
 var Windows = []Window{
-	{"1h", hub.Stat1m, time.Hour, time.Minute},
-	{"12h", hub.Stat10m, 12 * time.Hour, 10 * time.Minute},
-	{"24h", hub.Stat20m, 24 * time.Hour, 20 * time.Minute},
-	{"7d", hub.Stat120m, 7 * 24 * time.Hour, 2 * time.Hour},
-	{"30d", hub.Stat480m, 30 * 24 * time.Hour, 8 * time.Hour},
+	{Name: "1h", Type: hub.Stat1m, Span: time.Hour, Bucket: time.Minute},
+	{Name: "12h", Type: hub.Stat10m, Span: 12 * time.Hour, Bucket: 10 * time.Minute},
+	{Name: "24h", Type: hub.Stat20m, Span: 24 * time.Hour, Bucket: 20 * time.Minute},
+	{Name: "7d", Type: hub.Stat120m, Span: 7 * 24 * time.Hour, Bucket: 2 * time.Hour},
+	{Name: "30d", Type: hub.Stat480m, Span: 30 * 24 * time.Hour, Bucket: 8 * time.Hour},
 }
 
 // buckets is how many buckets a full window holds.
@@ -137,6 +139,43 @@ func ParseMetrics(raw []string) ([]Metric, []Source, error) {
 	return out, slices.Sorted(maps.Keys(need)), nil
 }
 
+// retention is how long Beszel keeps history of any type (records.go).
+const retention = 30 * 24 * time.Hour
+
+/*
+PastWindow moves w to end at end; a zero or future end leaves it ending now.
+
+Beszel keeps each stats type exactly as long as the window that reads it
+(1m for 1h, 10m for 12h, 20m for 24h, 120m for 7d, 480m for 30d), so a
+window whose start is older than its own span is read from the next
+coarser type that still holds the start. A start older than 30 days is
+cut to 30 days ago. Note says which happened.
+*/
+func PastWindow(w Window, end, now time.Time) (Window, error) {
+	if end.IsZero() || !end.Before(now) {
+		return w, nil
+	}
+	if now.Sub(end) >= retention {
+		return Window{}, fmt.Errorf("this window ends %s ago, but Beszel keeps 30 days of history", short(now.Sub(end)))
+	}
+	out := w
+	out.End = end
+	start := now.Sub(end) + w.Span // age of the window's start; never below w.Span
+	for _, x := range Windows {    // shortest first, so the finest type that holds the start
+		if x.Span >= start {
+			out.Type, out.Bucket = x.Type, x.Bucket
+			if x.Name != w.Name {
+				out.Note = fmt.Sprintf("Beszel keeps %s data for %s, so this past window uses %s buckets", w.Type, w.Name, x.Type)
+			}
+			return out, nil
+		}
+	}
+	last := Windows[len(Windows)-1]
+	out.Type, out.Bucket, out.Span = last.Type, last.Bucket, retention-now.Sub(end)
+	out.Note = "Beszel keeps 30 days of history, so this window starts 30d ago"
+	return out, nil
+}
+
 // FindWindow returns the window named name; "" means DefaultWindow.
 func FindWindow(name string) (Window, error) {
 	if name == "" {
@@ -184,8 +223,10 @@ type HistoryResult struct {
 
 // WindowRef describes the window in seconds.
 type WindowRef struct {
-	SpanS       int64 `json:"span_s"`
-	ResolutionS int64 `json:"resolution_s"`
+	SpanS       int64  `json:"span_s"`
+	ResolutionS int64  `json:"resolution_s"`
+	EndAgoS     *int64 `json:"end_ago_s,omitempty"` // a past window; ages elsewhere stay relative to now
+	Note        string `json:"note,omitempty"`
 }
 
 // SeriesItem summarises one metric on one system. Peak is a true
@@ -239,9 +280,12 @@ func History(in HistoryInput, o HistoryOptions) (HistoryResult, error) {
 	}
 	out := HistoryResult{
 		AsOf:     in.Now.UTC().Truncate(time.Second),
-		Window:   WindowRef{SpanS: int64(in.Window.Span / time.Second), ResolutionS: int64(in.Window.Bucket / time.Second)},
+		Window:   WindowRef{SpanS: int64(in.Window.Span / time.Second), ResolutionS: int64(in.Window.Bucket / time.Second), Note: in.Window.Note},
 		Warnings: TokenWarning(in.Now, in.TokenExpiresAt),
 		Series:   []SeriesItem{},
+	}
+	if !in.Window.End.IsZero() {
+		out.Window.EndAgoS = new(ageS(in.Now, in.Window.End))
 	}
 	var samples [][]bucket
 	for _, sh := range in.Systems {
