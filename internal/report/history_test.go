@@ -745,6 +745,23 @@ func TestHistoryMonitors(t *testing.T) {
 		{name: "a monitor by its name", metric: "monitor:Status v6", window: "7d", monitors: dual, rows: dualRows, want: `{"metric":"monitor:Status v6",` + v6Failed},
 		{name: "unknown target lists names and targets", metric: "monitor:x", window: "7d", monitors: dual, wantErr: `web has no network monitor "x"; valid: Status v6, example.com, example.com (IPv4)`},
 		{
+			name: "two monitors sharing a name: labelled by ID", metric: "monitor:Status", window: "7d", rows: dualRows,
+			monitors: []hub.Monitor{
+				{ID: "m4", System: up.ID, Target: "example.com", IPVersion: 4, Name: "Status", Interval: 60},
+				{ID: "m5", System: up.ID, Target: "example.com", IPVersion: 6, Name: "Status", Interval: 60},
+			},
+			want: `{"metric":"monitor:Status","part":"Status [m4]","unit":"ms","avg":10,"min_bucket_avg":10,"peak":10,"high_ago_s":3600,"last":10,"last_ago_s":3600,"loss_pct":0,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"monitor:Status","part":"Status [m5]",` + v6Failed,
+		},
+		{
+			name: "one of two same-named monitors by its label", metric: "monitor:Status [m5]", window: "7d", rows: dualRows,
+			monitors: []hub.Monitor{
+				{ID: "m4", System: up.ID, Target: "example.com", Name: "Status", Interval: 60},
+				{ID: "m5", System: up.ID, Target: "example.com", Name: "Status", Interval: 60},
+			},
+			want: `{"metric":"monitor:Status [m5]",` + v6Failed,
+		},
+		{
 			name: "no monitors on this server", metric: "monitor:https://a/", window: "7d", monitors: monitors[1:2],
 			want: `{"metric":"monitor:https://a/","unit":"ms","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no network monitors configured for this server"}`,
 		},

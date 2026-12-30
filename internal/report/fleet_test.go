@@ -326,6 +326,15 @@ func TestFleetProblems(t *testing.T) {
 			want: []string{"web: monitor_failing(3)@network: db port 5432 50% loss in 1h, x over v6 100% loss in 1h, x.com (IPv4) 5% loss in 1h"},
 		},
 		{
+			name: "monitors a label cannot tell apart carry their ID",
+			in: FleetInput{Systems: []hub.System{sys}, Monitors: ok([]hub.Monitor{
+				{ID: "p1", System: sys.ID, Target: "y.com", Protocol: "icmp", Enabled: true, Loss1h: 5},
+				{ID: "p2", System: sys.ID, Target: "y.com", Protocol: "http", Enabled: true, Loss1h: 9},
+				{ID: "p3", System: "other", Target: "y.com", Protocol: "http", Enabled: true},
+			})},
+			want: []string{"web: monitor_failing(2)@network: y.com [p1] 5% loss in 1h, y.com [p2] 9% loss in 1h"},
+		},
+		{
 			// A 0.22.0 hub stops sending a monitor with an IP version or status codes to an older agent.
 			name: "a monitor row the agent no longer updates raises nothing",
 			in: FleetInput{Systems: []hub.System{sys}, Monitors: ok([]hub.Monitor{
