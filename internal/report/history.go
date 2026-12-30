@@ -72,7 +72,7 @@ const (
 	MetricMonitor   MetricKind = "monitor"
 )
 
-// topMeasures are what top_containers ranks by, and topUnits their units.
+// topMeasures are what top_containers and top_guests rank by, and topUnits their units.
 var (
 	topMeasures = []string{"cpu", "mem", "net", "disk_io"}
 	topUnits    = map[string]string{"cpu": "pct", "mem": "bytes", "net": "bytes_per_s", "disk_io": "bytes_per_s"}
@@ -244,10 +244,10 @@ type SystemHistory struct {
 type HistoryOptions struct {
 	Metrics []Metric
 	Points  int
-	Top     int // containers per top_containers metric; 0 means DefaultTop
+	Top     int // series per top_containers or top_guests metric; 0 means DefaultTop
 }
 
-// Container ranking sizes.
+// Ranking sizes.
 const (
 	DefaultTop = 5
 	MaxTop     = 20
@@ -692,40 +692,55 @@ func rank(byName map[string]*line, top int, noun string) []line {
 	return kept
 }
 
-// guestLines fills guest:<name or vmid>. Beszel stores running guests only,
-// so a guest that was stopped has gaps, not zeros.
+// guestLines fills guest:<vmid or name>. Proxmox keeps only vmids unique,
+// so a vmid wins over a name, and a name two guests share is an error.
 func guestLines(rows []hub.GuestStats, s hub.System, m Metric, lines []line) ([]line, string, error) {
-	valid := map[string]bool{}
+	valid, vmids, named := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
 		for _, g := range r.Stats {
-			valid[g.Name], valid[strconv.Itoa(g.VMID)] = true, true
+			id := strconv.Itoa(g.VMID)
+			valid[g.Name], valid[id], vmids[id] = true, true, true
+			if g.Name == m.Target {
+				named[id] = true
+			}
 		}
 	}
 	if note, err := targetCheck(s, m, "guest", len(rows), valid); note != "" || err != nil {
 		return lines, note, err
 	}
+	id := m.Target
+	if !vmids[id] {
+		if len(named) > 1 {
+			return lines, "", fmt.Errorf("%s has %d guests named %q (vmid %s); use guest:<vmid>", s.Name, len(named), m.Target, keyList(named))
+		}
+		id = keyList(named) // the one guest of that name; "" when there are no rows
+	}
 	for _, r := range rows {
-		i := slices.IndexFunc(r.Stats, func(g hub.GuestStat) bool { return g.Name == m.Target || strconv.Itoa(g.VMID) == m.Target })
+		i := slices.IndexFunc(r.Stats, func(g hub.GuestStat) bool { return strconv.Itoa(g.VMID) == id })
 		if i < 0 {
 			continue
 		}
-		for j, measure := range []string{"cpu", "mem", "net", "disk_io"} { // the skeleton's order
-			lines[j].samples = append(lines[j].samples, bucket{at: r.Created.Time, v: guestValue(r.Stats[i], measure)})
+		for j := range lines { // the skeleton's parts are the measures
+			lines[j].samples = append(lines[j].samples, bucket{at: r.Created.Time, v: guestValue(r.Stats[i], lines[j].part)})
 		}
+	}
+	if n := len(lines[0].samples); n > 0 && n < len(rows) {
+		return lines, "the guest was missing from some buckets; Beszel counts its missing minutes as 0, so buckets around a start or stop read low", nil
 	}
 	return lines, "", nil
 }
 
 // topGuestLines ranks one node's guests by the measure m.Target, like
-// topContainerLines.
+// topContainerLines. Lines are "name (vmid)": names need not be unique.
 func topGuestLines(rows []hub.GuestStats, m Metric, lines []line, top int) ([]line, string, error) {
 	byName := map[string]*line{}
 	for _, r := range rows {
 		for _, g := range r.Stats {
-			l := byName[g.Name]
+			key := fmt.Sprintf("%s (%d)", g.Name, g.VMID)
+			l := byName[key]
 			if l == nil {
-				l = &line{part: g.Name, unit: lines[0].unit}
-				byName[g.Name] = l
+				l = &line{part: key, unit: lines[0].unit}
+				byName[key] = l
 			}
 			l.samples = append(l.samples, bucket{at: r.Created.Time, v: guestValue(g, m.Target)})
 		}

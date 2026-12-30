@@ -12,11 +12,10 @@ import (
 )
 
 const (
-	staleAfter          = 180 * time.Second // three missed 60 s polls
-	containerStaleAfter = 3 * time.Minute
-	certWarnBefore      = 14 * 24 * time.Hour
-	tokenWarnBefore     = 30 * 24 * time.Hour
-	maxNames            = 5 // names listed per grouped problem
+	staleAfter      = 180 * time.Second // three missed 60 s polls
+	certWarnBefore  = 14 * 24 * time.Hour
+	tokenWarnBefore = 30 * 24 * time.Hour
+	maxNames        = 5 // names listed per grouped problem
 )
 
 // Code names a kind of problem. Rows list them in the order of these
@@ -196,6 +195,9 @@ func Fleet(in FleetInput, o FleetOptions) FleetResult {
 	failed = readFailed(failed, "network monitors", problemsMissing, in.Monitors.Err)
 	failed = readFailed(failed, "Proxmox guests", problemsMissing, in.Guests.Err)
 	for _, s := range in.Systems {
+		if proxmoxPollFailed(s) {
+			failed = append(failed, s.Name+": "+pollFailedWarning)
+		}
 		failed = readFailed(failed, "container history of "+s.Name, problemsMissing, in.RecentContainers[s.ID].Err)
 		failed = readFailed(failed, "the latest sample of "+s.Name, problemsMissing, in.LatestStats[s.ID].Err)
 		failed = lastSeenFailed(failed, in, s)
@@ -205,7 +207,10 @@ func Fleet(in FleetInput, o FleetOptions) FleetResult {
 	return out
 }
 
-const problemsMissing = "related problems may be missing"
+const (
+	problemsMissing   = "related problems may be missing"
+	pollFailedWarning = "the agent's last Proxmox poll failed, so guest problems may be missing"
+)
 
 // readFailed appends the warning for a failed read: what was read, and what
 // the result therefore lacks.
@@ -342,13 +347,13 @@ func structural(in FleetInput, s hub.System) []Problem {
 		}
 	}
 	for _, c := range in.Containers.Val {
-		if code := containerProblem(c); c.System == s.ID && code != "" && !containerStale(in.Now, c) {
+		if code := containerProblem(c); c.System == s.ID && code != "" && !rowStale(in.Now, c.Updated) {
 			add(code, c.Name)
 		}
 	}
 	items[CodeContainerGone] = goneContainers(in, s.ID)
 	for _, g := range in.Guests.Val {
-		if code := guestProblem(g); g.System == s.ID && code != "" && !guestStale(in.Now, g) {
+		if code := guestProblem(g); g.System == s.ID && code != "" && !rowStale(in.Now, g.Updated) {
 			add(code, g.Name)
 		}
 	}

@@ -1,6 +1,7 @@
 package report
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -9,16 +10,12 @@ import (
 	"github.com/agrmohit/beszelscope/internal/hub"
 )
 
-// guestStaleAfter is when a guest row is no longer live: the agent polls
-// every 60 s, and Beszel deletes a row it stopped seeing only hourly.
-const guestStaleAfter = 3 * time.Minute
-
 // Guests is Beszel's Proxmox guests table for one node.
 type Guests struct {
 	Unavailable string      `json:"unavailable,omitempty"`
 	Counts      *ListCounts `json:"counts,omitempty"`
 	Running     *int        `json:"running,omitempty"`
-	Stopped     int         `json:"stopped,omitempty"`
+	NotRunning  int         `json:"not_running,omitempty"` // stopped, paused or suspended
 	Rows        []GuestRow  `json:"rows,omitempty"`
 	Absent      []string    `json:"absent,omitempty"`
 }
@@ -32,7 +29,7 @@ type GuestRow struct {
 	Status             string   `json:"status"` // running, stopped, paused, suspended or unknown
 	HAState            string   `json:"ha_state,omitempty"`
 	Tags               []string `json:"tags,omitempty"`
-	CPUPct             *float64 `json:"cpu_pct,omitempty"` // of the host
+	HostCPUPct         *float64 `json:"host_cpu_pct,omitempty"` // a share of the whole host, as Proxmox reports it
 	VCPUs              float64  `json:"vcpus"`
 	MemBytes           uint64   `json:"mem_bytes"`
 	MemMaxBytes        uint64   `json:"mem_max_bytes"`
@@ -54,15 +51,18 @@ func guests(in DetailInput, o DetailOptions) (*Guests, string) {
 	if err := in.Guests.Err; err != nil {
 		return &Guests{Unavailable: "could not read Proxmox guests: " + err.Error()}, ""
 	}
+	if proxmoxPollFailed(in.System) {
+		return &Guests{Unavailable: "the agent has PROXMOX_TOKEN, but its last poll of Proxmox failed, so guests and their problems are unknown"}, ""
+	}
 	out := &Guests{Running: new(0)}
 	var all []GuestRow
 	for _, g := range in.Guests.Val {
-		if g.System != in.System.ID || guestStale(in.Now, g) {
+		if g.System != in.System.ID || rowStale(in.Now, g.Updated) {
 			continue
 		}
 		row := GuestRow{
 			Name: g.Name, VMID: g.VMID, Type: g.Type, Status: g.Status, HAState: g.HAState, Tags: splitTags(g.Tags),
-			CPUPct: round(g.CPU, 2), VCPUs: g.MaxCPU, MemBytes: g.Mem, MemMaxBytes: g.MaxMem, DiskBytes: g.Disk, DiskMaxBytes: g.MaxDisk,
+			HostCPUPct: round(g.CPU, 2), VCPUs: g.MaxCPU, MemBytes: g.Mem, MemMaxBytes: g.MaxMem, DiskBytes: g.Disk, DiskMaxBytes: g.MaxDisk,
 			NetSentBytesPerS: g.NetSent, NetRecvBytesPerS: g.NetRecv, DiskReadBytesPerS: g.DiskRead, DiskWriteBytesPerS: g.DiskWrite,
 			UptimeS: g.Uptime, AgeS: ageS(in.Now, time.UnixMilli(g.Updated)),
 		}
@@ -72,19 +72,29 @@ func guests(in DetailInput, o DetailOptions) (*Guests, string) {
 		if g.Status == "running" {
 			*out.Running++
 		} else {
-			out.Stopped++
+			out.NotRunning++
 		}
 		all = append(all, row)
 	}
-	var hint string
-	out.Rows, out.Counts, hint = pick(all, o, "guests", func(r GuestRow) listKey {
+	key := func(r GuestRow) listKey {
 		also := append([]string{strconv.Itoa(r.VMID)}, r.Tags...)
-		return listKey{r.Name, also, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.Status != "running"}
-	})
-	if len(all) == 0 {
+		return listKey{r.Name, also, deref(r.HostCPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.Status != "running"}
+	}
+	var hint string
+	out.Rows, out.Counts, hint = pick(all, o, "guests", key)
+	switch {
+	case len(all) == 0:
 		out.Absent = []string{"guests: none reported; Beszel reads Proxmox guests only from agents with PROXMOX_TOKEN (Beszel 0.22.0+)"}
+	case !slices.ContainsFunc(all, func(r GuestRow) bool { return key(r).matches(o.Filter) }):
+		hint = fmt.Sprintf("guests: no guest's name, vmid or tag contains %q", o.Filter)
 	}
 	return out, hint
+}
+
+// proxmoxPollFailed reports an agent with PROXMOX_TOKEN whose last poll of
+// Proxmox failed: Beszel sends guest counts only after a successful poll.
+func proxmoxPollFailed(s hub.System) bool {
+	return s.Status == hub.StatusUp && s.Info.ProxmoxConfigured && len(s.Info.Proxmox) < 2
 }
 
 // guestProblem is the problem code for a guest, or "". Only the Proxmox HA
@@ -98,10 +108,6 @@ func guestProblem(g hub.Guest) Code {
 		return CodeGuestDown
 	}
 	return ""
-}
-
-func guestStale(now time.Time, g hub.Guest) bool {
-	return now.Sub(time.UnixMilli(g.Updated)) > guestStaleAfter
 }
 
 // splitTags splits Proxmox's ";" separated tags.

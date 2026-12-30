@@ -238,6 +238,9 @@ func detailReadsFailed(in DetailInput, summary bool) []string {
 		failed = readFailed(failed, "containers", problemsMissing, in.Containers.Err)
 		failed = readFailed(failed, "the latest sample", problemsMissing, in.Latest.Err)
 		failed = readFailed(failed, "Proxmox guests", problemsMissing, in.Guests.Err)
+		if proxmoxPollFailed(s) {
+			failed = append(failed, pollFailedWarning)
+		}
 	}
 	failed = readFailed(failed, "container history", "stopped containers may be missing", in.RecentContainers[s.ID].Err)
 	failed = readFailed(failed, "network monitors", rowsMissing, in.Monitors.Err)

@@ -227,7 +227,10 @@ type SystemInfo struct {
 	PackageUpdates []uint16            `json:"pu"`
 	RootDiskName   string              `json:"rdn"`
 	WiFi           map[string]WiFiInfo `json:"wf"`  // by interface
-	Proxmox        []uint16            `json:"pve"` // Proxmox guests on the node: [total, running]; Beszel 0.22.0+
+	Proxmox        []uint16            `json:"pve"` // Proxmox guests on the node: [total, running]; only after a successful poll; Beszel 0.22.0+
+	// ProxmoxConfigured is set when the agent has PROXMOX_TOKEN, even if its
+	// last poll failed; with no Proxmox counts, that poll failed.
+	ProxmoxConfigured bool `json:"pvc"`
 	// LastSeen is when the hub last saved data from the agent, Unix
 	// seconds; kept while down or paused. Beszel 0.22.0+, else 0.
 	LastSeen int64 `json:"ls"`

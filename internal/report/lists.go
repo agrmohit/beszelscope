@@ -153,7 +153,7 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 	var all []ContainerRow
 	out := &Containers{Unhealthy: new(0)}
 	for _, c := range in.Containers.Val {
-		if c.System != in.System.ID || containerStale(in.Now, c) {
+		if c.System != in.System.ID || rowStale(in.Now, c.Updated) {
 			continue
 		}
 		state := c.State()
@@ -263,8 +263,7 @@ func pick[T any](rows []T, o DetailOptions, what string, key func(T) listKey) ([
 	problems := 0
 	for _, r := range rows {
 		k := key(r)
-		matched := matches(k.name, o.Filter) || slices.ContainsFunc(k.also, func(s string) bool { return matches(s, o.Filter) })
-		if !matched || o.ProblemsOnly && !k.problem {
+		if !k.matches(o.Filter) || o.ProblemsOnly && !k.problem {
 			continue
 		}
 		kept = append(kept, r)
@@ -304,6 +303,11 @@ func matches(name, filter string) bool {
 	return strings.Contains(strings.ToLower(name), strings.ToLower(filter))
 }
 
+// matches reports whether the row's name or other text contains filter.
+func (k listKey) matches(filter string) bool {
+	return matches(k.name, filter) || slices.ContainsFunc(k.also, func(s string) bool { return matches(s, filter) })
+}
+
 // containerProblem is the problem code for a container's row, or "". As in
 // Beszel's own counts, a stopped container's health is stale and ignored.
 func containerProblem(c hub.Container) Code {
@@ -319,10 +323,10 @@ func containerProblem(c hub.Container) Code {
 	return ""
 }
 
-// containerStale reports a container row the agent stopped reporting: the
-// container has stopped, and Beszel deletes the row 10 minutes later.
-func containerStale(now time.Time, c hub.Container) bool {
-	return now.Sub(time.UnixMilli(c.Updated)) > containerStaleAfter
+// rowStale reports a container or guest row the agent stopped reporting
+// (updated is Unix ms). Beszel deletes such rows only hourly.
+func rowStale(now time.Time, updated int64) bool {
+	return now.Sub(time.UnixMilli(updated)) > staleAfter
 }
 
 // goneContainers lists the containers of system that stopped within the
@@ -332,7 +336,7 @@ func containerStale(now time.Time, c hub.Container) bool {
 func goneContainers(in FleetInput, system string) []string {
 	live, seen := map[string]bool{}, map[string]bool{}
 	for _, c := range in.Containers.Val {
-		if c.System == system && !containerStale(in.Now, c) {
+		if c.System == system && !rowStale(in.Now, c.Updated) {
 			live[c.Name] = true
 		}
 	}
@@ -344,7 +348,7 @@ func goneContainers(in FleetInput, system string) []string {
 		}
 	}
 	for _, c := range in.Containers.Val {
-		if c.System == system && containerStale(in.Now, c) {
+		if c.System == system && rowStale(in.Now, c.Updated) {
 			add(c.Name)
 		}
 	}
