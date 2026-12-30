@@ -2,6 +2,8 @@
 
 beszelscope is a read-only MCP server for [Beszel](https://beszel.dev), a lightweight platform for monitoring your systems. It lets AI assistants check system health, live metrics and trends.
 
+Beszel 0.22.0 also has its own MCP server, built into the hub. [beszelscope and Beszel's MCP server](#beszelscope-and-beszels-mcp-server) compares the two.
+
 [![AI Assisted](https://www.aihonestybadge.com/badges/ai-assisted-small.svg)](https://www.aihonestybadge.com)
 [![License](https://img.shields.io/badge/license-MIT-informational)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/agrmohit/beszelscope)](https://github.com/agrmohit/beszelscope/releases/latest)
@@ -15,6 +17,7 @@ beszelscope is a read-only MCP server for [Beszel](https://beszel.dev), a lightw
 ## Table of Contents <!-- omit from toc -->
 
 - [What you can ask](#what-you-can-ask)
+- [beszelscope and Beszel's MCP server](#beszelscope-and-beszels-mcp-server)
 - [How it works](#how-it-works)
 - [Install](#install)
 - [Connect it to your hub](#connect-it-to-your-hub)
@@ -66,6 +69,70 @@ More questions it can answer:
 - "Is the SSD on my laptop healthy?"
 - "When does the certificate on my monitored site expire?"
 - "Which system went down, and since when?"
+
+## beszelscope and Beszel's MCP server
+
+Since version 0.22.0, Beszel includes its own read-only MCP server inside the hub. An MCP server lets AI apps such as Claude Desktop or Cursor read data from Beszel. Both servers are read-only, so they help spot and diagnose problems without changing anything on your servers, and they can run side by side.
+
+The core difference is how their tools are organised. Beszel's MCP server is organised around Beszel's data, with 10 tools (one per kind of record). beszelscope is organised around the questions people ask when checking on servers, with 3 tools: is anything wrong across the fleet, what is happening on one system, and what changed over time.
+
+### Choosing between them <!-- omit from toc -->
+
+- **Pick Beszel's MCP server** if you want nothing extra to install, need alert rules and alert history, want to sort or filter containers, services, network monitors or disk health across all systems in one call, want custom history windows from 1 to 720 hours with every stored sample, or want new Beszel data in the same release as the hub.
+- **Pick beszelscope** if you want one-call problem checks across all systems, need to compare up to five systems and six metrics in one history call, want to keep the Beszel credential out of your AI app's config (macOS Keychain, or `beszelscope http`), prefer running a local program with no web address, or need Proxmox guests, package update names and versions, compose stacks, certificate days left, or OpenTelemetry debugging logs and traces.
+- **Run both** if you want Beszel's alerts and cross-system lists alongside beszelscope's fleet triage and combined history.
+
+### What each server covers <!-- omit from toc -->
+
+**Beszel's MCP server, with 10 tools:**
+
+- **Data-shaped tools.** Covers system list, one system, containers, services, disk health, network monitors, alerts, alert history, system history and container history.
+- **Alerts and alert history.** Shows alert rules and alert history (what fired and whether it resolved) up to 30 days back. Beszel trims each user's alert history to the newest 200 events once it passes 250.
+- **Cross-system lists.** Lists containers, services and network monitors across all systems in one call with sorting, and disk health with a problems-only filter. This answers questions such as "which container uses the most memory anywhere".
+- **Custom history windows.** Supports any window from 1 to 720 hours, a choice of resolution, and every stored sample by default.
+- **Extra container and drive details.** Shows container ports, image update flags, and drive serial numbers and firmware.
+- **Hub release cadence.** Ships inside the Beszel hub (0.22.0 and later), updates with it, and can cover new Beszel data in the same release with nothing extra to install.
+
+**beszelscope, with 3 tools:**
+
+- **Question-shaped tools.** Provides `fleet_status` (the whole fleet now), `system_detail` (one system in depth) and `metric_history` (trends over time). It shows the token's user's systems, with no alerts.
+- **Fleet triage.** One call flags problems Beszel records across every system, including down systems, failed services, crashed containers, failing drives, degraded pools, monitor packet loss and expiring certificates. Each problem names the section that explains it.
+- **Combined history.** Compares up to five systems and six metrics in one call, with series for one filesystem, network interface, temperature sensor, GPU or network monitor, plus how much of the window has data. Windows are 1h, 12h, 24h, 7d or 30d, ending now or in the past.
+- **Extra host and service details.** Shows Proxmox guests with their history, package update names and versions, compose stacks, and certificate days left for network monitors.
+- **Debugging telemetry.** Offers optional OpenTelemetry traces and logs of each tool call for debugging.
+- **Separate release cadence.** Covers Beszel up to 0.22.0; newer Beszel data waits for a beszelscope release.
+
+### What beszelscope does not do <!-- omit from toc -->
+
+**In Beszel's MCP server, not in beszelscope:**
+
+- **Alerts.** No alert rules and no alert history.
+- **One list across all systems.** beszelscope flags problems across every system in `fleet_status`, but lists containers, services, network monitors and drives one system at a time in `system_detail`.
+- **Any history window.** beszelscope uses fixed windows (1h, 12h, 24h, 7d or 30d) and returns a summary, with at most 60 points per series on request.
+- **Some fields.** No container ports or image update flags, and no drive serial numbers or firmware. Swap, inodes, battery and Wi-Fi appear per system in `system_detail`, not in the fleet list.
+- **New Beszel data on release day.** It arrives with a later beszelscope release.
+
+**Left out on purpose** (details in [Limits](#limits)):
+
+- **Changing anything.** It only reads: no pausing systems, adding systems or editing settings.
+- **Alerts.** Beszel alerts belong to the user who created them, so the read-only user cannot see yours.
+- **Public hosting.** No OAuth sign-in, user accounts or TLS; `beszelscope http` is for your own machine or private network.
+- **Password login and superuser tokens.** It signs in only with a regular user's token.
+- **systemd timer schedules.** Timers appear as ordinary units with their state, without next or last run times.
+
+### Setup, credentials and access <!-- omit from toc -->
+
+| | Beszel's MCP server | beszelscope |
+| --- | --- | --- |
+| Where it runs | Built into the Beszel hub (0.22.0 and later), served at `/mcp` on the hub's own address | A separate program on your computer or private network |
+| Turning it on | Off by default; set `BESZEL_HUB_MCP=true` on the hub | Install it and add it to your AI app |
+| How an AI app connects | Over HTTP (a web address), sending a Beszel API key | Started by the AI app as a local program (no HTTP endpoint), or over HTTP to `beszelscope http` with a caller token you choose |
+| Where the hub credential lives | Held by the AI app | Read by beszelscope: from the macOS Keychain, or from an environment variable, which for a local program on Linux or Windows sits in the AI app's config |
+| Whose data it shows | The API key's user: their systems and their alerts | The token's user: their systems (no alerts) |
+
+**Use a dedicated read-only user.** Both servers use a long-lived Beszel user token that also works with the hub's REST API. Create a dedicated read-only Beszel user for each server you run.
+
+**Check your AI app's connection options.** Neither server supports OAuth (browser-based sign-in). Both need an AI app that runs local servers or sends a bearer token (a secret key in each request). Hosted web apps that require OAuth, such as claude.ai in a browser, work with neither.
 
 ## How it works
 
@@ -195,7 +262,7 @@ Each release from v0.3.0 publishes `ghcr.io/agrmohit/beszelscope` for linux/arm6
 # compose.yaml
 services:
   beszelscope:
-    image: ghcr.io/agrmohit/beszelscope:v0.3.0
+    image: ghcr.io/agrmohit/beszelscope:v0.4.0
     restart: unless-stopped
     environment:
       BESZELSCOPE_URL: https://beszel.example.com
@@ -208,7 +275,7 @@ The example publishes no port: reach it from containers on the same docker netwo
 Check that the image was built by this repo's release workflow:
 
 ```sh
-gh attestation verify oci://ghcr.io/agrmohit/beszelscope:v0.3.0 -R agrmohit/beszelscope \
+gh attestation verify oci://ghcr.io/agrmohit/beszelscope:v0.4.0 -R agrmohit/beszelscope \
   --signer-workflow agrmohit/beszelscope/.github/workflows/release.yml
 ```
 
@@ -254,6 +321,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 - **Alerts.** Beszel alerts belong to the user who created them, so the read-only user cannot see yours. Problems come from what Beszel records anyway, such as a failed service or a failing drive.
 - **Public hosting.** `beszelscope http` has one shared caller token, no user accounts, no OAuth sign-in and no TLS. It suits your own machine or private network, not the internet, so it will not work from claude.ai in a browser or other hosted web apps.
 - **Password login.** It signs in only with a user token, never with a username and password. Superuser tokens are refused.
+- **systemd timer schedules.** Beszel fetches a timer's next and last run with a live call to the agent, one per timer, on every request. beszelscope reads only stored data, so timers appear as ordinary units with their state.
 
 ### Worth knowing <!-- omit from toc -->
 
