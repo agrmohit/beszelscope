@@ -57,6 +57,7 @@ type MonitorRow struct {
 	Loss1hPct      *float64 `json:"loss_1h_pct,omitempty"`
 	Cert           *Cert    `json:"cert,omitempty"` // absent when unknown, not when fine
 	CheckedAgoS    *int64   `json:"checked_ago_s,omitempty"`
+	Note           string   `json:"note,omitempty"` // why the numbers cannot be trusted
 	Problems       []Code   `json:"problems,omitempty"`
 }
 
@@ -120,11 +121,16 @@ func network(in DetailInput) *Network {
 			left := time.UnixMilli(m.CertInfo.Expires).Sub(in.Now)
 			row.Cert = &Cert{DaysLeft: int(left.Hours() / 24), Issuer: m.CertInfo.Issuer}
 		}
-		if monitorFailing(m) {
-			row.Problems = append(row.Problems, CodeMonitorFailing)
-		}
-		if code, _ := certProblem(m, in.Now); code != "" {
-			row.Problems = append(row.Problems, code)
+		if monitorStale(m, in.Now) {
+			row.Note = "not updated for " + short(in.Now.Sub(m.Updated.Time)) +
+				", so its numbers are old; a 0.22.0 hub sends a monitor with an IP version or accepted status codes only to 0.22.0 agents"
+		} else {
+			if monitorFailing(m) {
+				row.Problems = append(row.Problems, CodeMonitorFailing)
+			}
+			if code, _ := certProblem(m, in.Now); code != "" {
+				row.Problems = append(row.Problems, code)
+			}
 		}
 		n.Monitors = append(n.Monitors, row)
 	}

@@ -43,7 +43,7 @@ func TestMetricHistoryErrors(t *testing.T) {
 		},
 		{
 			name: "unknown monitor lists the valid ones", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"monitor:https://nope/"}},
-			wantErr: `bravo has no network monitor "https://nope/"; valid: https://example.com/`,
+			wantErr: `bravo has no network monitor "https://nope/"; valid: Example site, https://example.com/`,
 		},
 		{
 			name: "until and ended_ago both", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}, "until": "2026-10-30T20:00:00Z", "ended_ago": "1h"},

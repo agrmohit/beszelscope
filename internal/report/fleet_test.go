@@ -260,7 +260,7 @@ func TestFleetProblems(t *testing.T) {
 				}})},
 				Monitors: ok([]hub.Monitor{{System: sys.ID, Target: "a.com", Enabled: true, Loss1h: 5}}),
 			},
-			want: []string{"web: nic_errors(2)@network: eth0 3 errors, eth1 1 errors", "web: monitor_failing(1)@network: a.com 5% loss"},
+			want: []string{"web: nic_errors(2)@network: eth0 3 errors in the last sample, eth1 1 errors in the last sample", "web: monitor_failing(1)@network: a.com 5% loss in 1h"},
 		},
 		{
 			name: "no latest sample, or a failed read: no interface problem",
@@ -311,10 +311,33 @@ func TestFleetProblems(t *testing.T) {
 				{System: sys.ID, Target: "f.com", Enabled: true, CertInfo: &hub.CertInfo{}},
 			})},
 			want: []string{
-				"web: monitor_failing(1)@network: a.com 12% loss",
+				"web: monitor_failing(1)@network: a.com 12% loss in 1h",
 				"web: cert_expired(1)@network: b.com 3d ago",
 				"web: cert_expiring(1)@network: c.com in 9d",
 			},
+		},
+		{
+			name: "monitors named by name, else by target and IP version",
+			in: FleetInput{Systems: []hub.System{sys}, Monitors: ok([]hub.Monitor{
+				{System: sys.ID, Target: "x.com", IPVersion: 4, Enabled: true, Loss1h: 5},
+				{System: sys.ID, Target: "x.com", IPVersion: 6, Name: "x over v6", Enabled: true, Loss1h: 100},
+				{System: sys.ID, Target: "db", Port: 5432, Enabled: true, Loss1h: 50},
+			})},
+			want: []string{"web: monitor_failing(3)@network: db port 5432 50% loss in 1h, x over v6 100% loss in 1h, x.com (IPv4) 5% loss in 1h"},
+		},
+		{
+			// A 0.22.0 hub stops sending a monitor with an IP version or status codes to an older agent.
+			name: "a monitor row the agent no longer updates raises nothing",
+			in: FleetInput{Systems: []hub.System{sys}, Monitors: ok([]hub.Monitor{
+				{
+					System: sys.ID, Target: "frozen.com", Enabled: true, Loss1h: 100, Interval: 60, Updated: hub.Time{Time: now.Add(-20 * 24 * time.Hour)},
+					CertInfo: &hub.CertInfo{Expires: now.Add(-24 * time.Hour).UnixMilli()},
+				},
+				{System: sys.ID, Target: "slow.com", Enabled: true, Loss1h: 20, Interval: 600, Updated: hub.Time{Time: now.Add(-25 * time.Minute)}},
+				{System: sys.ID, Target: "late.com", Enabled: true, Loss1h: 30, Interval: 60, Updated: hub.Time{Time: now.Add(-181 * time.Second)}},
+				{System: sys.ID, Target: "quick.com", Enabled: true, Loss1h: 40, Interval: 10, Updated: hub.Time{Time: now.Add(-time.Minute)}},
+			})},
+			want: []string{"web: monitor_failing(2)@network: quick.com 40% loss in 1h, slow.com 20% loss in 1h"},
 		},
 		{
 			name: "security updates",

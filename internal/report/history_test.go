@@ -687,6 +687,16 @@ func TestHistoryMonitors(t *testing.T) {
 		{Monitor: "m1", Created: at(30 * time.Minute)}, // no probes: ignored
 		{Monitor: "m2", Created: at(time.Hour), Total: 10, Success: 10, ResSum: 9e9, ResMax: 9e9},
 	}
+	// Beszel 0.22.0 lets one target carry an IPv4 and an IPv6 monitor.
+	dual := []hub.Monitor{
+		{ID: "m4", System: up.ID, Target: "example.com", IPVersion: 4, Interval: 60},
+		{ID: "m5", System: up.ID, Target: "example.com", IPVersion: 6, Name: "Status v6", Interval: 60},
+	}
+	dualRows := []hub.MonitorStats{
+		{Monitor: "m4", Created: at(time.Hour), Total: 10, Success: 10, ResSum: 100_000, ResMax: 10_000},
+		{Monitor: "m5", Created: at(time.Hour), Total: 10},
+	}
+	const v6Failed = `"unit":"ms","loss_pct":100,"buckets":1,"expected_buckets":84,"coverage_pct":1,"note":"every probe in this window failed"}`
 	tests := []struct {
 		name       string
 		metric     string
@@ -727,6 +737,13 @@ func TestHistoryMonitors(t *testing.T) {
 			want: `{"metric":"monitor:db:5432","unit":"ms","avg":5,"min_bucket_avg":5,"peak":5,"high_ago_s":3360,"last":5,"last_ago_s":480,"loss_pct":0,"buckets":7,"expected_buckets":6,"coverage_pct":100}`,
 		},
 		{name: "unknown target lists this server's", metric: "monitor:https://b/", window: "7d", monitors: monitors, wantErr: `web has no network monitor "https://b/"; valid: db:5432, https://a/`},
+		{
+			name: "a target with two monitors: one series each, labelled", metric: "monitor:example.com", window: "7d", monitors: dual, rows: dualRows,
+			want: `{"metric":"monitor:example.com","part":"Status v6",` + v6Failed + "\n" +
+				`{"metric":"monitor:example.com","part":"example.com (IPv4)","unit":"ms","avg":10,"min_bucket_avg":10,"peak":10,"high_ago_s":3600,"last":10,"last_ago_s":3600,"loss_pct":0,"buckets":1,"expected_buckets":84,"coverage_pct":1}`,
+		},
+		{name: "a monitor by its name", metric: "monitor:Status v6", window: "7d", monitors: dual, rows: dualRows, want: `{"metric":"monitor:Status v6",` + v6Failed},
+		{name: "unknown target lists names and targets", metric: "monitor:x", window: "7d", monitors: dual, wantErr: `web has no network monitor "x"; valid: Status v6, example.com, example.com (IPv4)`},
 		{
 			name: "no monitors on this server", metric: "monitor:https://a/", window: "7d", monitors: monitors[1:2],
 			want: `{"metric":"monitor:https://a/","unit":"ms","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no network monitors configured for this server"}`,

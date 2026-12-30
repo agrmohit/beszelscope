@@ -371,23 +371,23 @@ func structural(in FleetInput, s hub.System) []Problem {
 		nie := r.Val.Stats.NICErrors
 		for _, name := range slices.Sorted(maps.Keys(nie)) {
 			if n := nicErrors(nie[name]); n > 0 {
-				add(CodeNICErrors, fmt.Sprintf("%s %d errors", name, n))
+				add(CodeNICErrors, fmt.Sprintf("%s %d errors in the last sample", name, n))
 			}
 		}
 	}
 	for _, m := range in.Monitors.Val {
-		if m.System != s.ID {
+		if m.System != s.ID || monitorStale(m, in.Now) {
 			continue
 		}
 		if monitorFailing(m) {
-			add(CodeMonitorFailing, fmt.Sprintf("%s %.0f%% loss", m.Target, m.Loss1h))
+			add(CodeMonitorFailing, fmt.Sprintf("%s %.0f%% loss in 1h", monitorLabel(m), m.Loss1h))
 		}
 		if code, left := certProblem(m, in.Now); code != "" {
 			when := "in " + short(left)
 			if left <= 0 {
 				when = short(-left) + " ago"
 			}
-			add(code, m.Target+" "+when)
+			add(code, monitorLabel(m)+" "+when)
 		}
 	}
 
@@ -438,6 +438,30 @@ func poolProblem(p hub.ZfsPool) Code {
 // monitorFailing reports any packet loss in the last hour on an enabled monitor.
 func monitorFailing(m hub.Monitor) bool {
 	return m.Enabled && m.Loss1h > 0
+}
+
+// monitorLabel names a monitor: its name, else its target with the port
+// and IP version, since one target may carry several monitors.
+func monitorLabel(m hub.Monitor) string {
+	if m.Name != "" {
+		return m.Name
+	}
+	label := m.Target
+	if m.Port > 0 {
+		label += fmt.Sprintf(" port %d", m.Port)
+	}
+	if m.IPVersion > 0 {
+		label += fmt.Sprintf(" (IPv%d)", m.IPVersion)
+	}
+	return label
+}
+
+// monitorStale reports a monitor row the agent no longer updates. Beszel
+// updates it on every poll; a 0.22.0 hub stops sending a monitor with an
+// IP version or status codes to an older agent, freezing its row.
+func monitorStale(m hub.Monitor, now time.Time) bool {
+	every := time.Duration(m.Interval) * time.Second
+	return !m.Updated.IsZero() && now.Sub(m.Updated.Time) > max(staleAfter, 3*every)
 }
 
 // certProblem is the certificate problem of an enabled monitor, or "", with

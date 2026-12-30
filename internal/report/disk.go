@@ -61,7 +61,8 @@ type PoolRow struct {
 	Problems    []Code    `json:"problems,omitempty"`
 }
 
-// Scrub is a pool's last scrub.
+// Scrub is a pool's last scrub, or the resilver in progress: Beszel reports
+// both as the pool's scan.
 type Scrub struct {
 	State    string `json:"state"`
 	Progress string `json:"progress,omitempty"` // e.g. "10.00%", while SCANNING only
