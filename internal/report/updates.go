@@ -69,14 +69,13 @@ func updates(in DetailInput) *UpdatesSection {
 		out.Packages = append(out.Packages, PackageRow{
 			Name: pkg.Name, Current: pkg.Current, Available: pkg.Available, Security: pkg.Security, Phased: pkg.Phased,
 		})
-		switch {
-		case pkg.Phased: // Beszel's counts leave these out
+		if pkg.Phased { // Beszel's counts leave these out
 			out.Phased++
-		case pkg.Security:
-			total++
+			continue
+		}
+		total++
+		if pkg.Security {
 			security++
-		default:
-			total++
 		}
 	}
 	out.Total = &total
@@ -84,7 +83,7 @@ func updates(in DetailInput) *UpdatesSection {
 		out.Security = &security
 	}
 	slices.SortStableFunc(out.Packages, func(a, b PackageRow) int {
-		return cmp.Or(trueFirst(b.Phased, a.Phased), trueFirst(a.Security, b.Security), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
+		return cmp.Or(trueFirst(!a.Phased, !b.Phased), trueFirst(a.Security, b.Security), cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)))
 	})
 	return out
 }

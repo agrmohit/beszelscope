@@ -35,6 +35,12 @@ var Windows = []Window{
 // buckets is how many buckets a full window holds.
 func (w Window) buckets() int { return int(w.Span / w.Bucket) }
 
+// Bounds is the range to read: from since, up to until. A window ending now
+// has a zero until, so the read has no end bound.
+func (w Window) Bounds(now time.Time) (since, until time.Time) {
+	return cmp.Or(w.End, now).Add(-w.Span), w.End
+}
+
 // DefaultWindow is used when the caller names none.
 const DefaultWindow = "24h"
 
@@ -393,7 +399,7 @@ func skeleton(m Metric) []line {
 		return []line{{unit: "load"}}
 	case MetricTemp:
 		return []line{{unit: "celsius"}}
-	case MetricContainer:
+	case MetricContainer: // containerLines adds read and write where the agent reports disk I/O
 		return []line{{part: "cpu", unit: "pct"}, {part: "mem", unit: "bytes"}}
 	case MetricTopCtrs, MetricTopGuests: // one line per ranked one; this one stands in when there are none
 		return []line{{unit: topUnits[m.Target]}}
@@ -512,10 +518,10 @@ func agentBefore022(s hub.System) bool {
 	return major == 0 && minor < 22
 }
 
-// statsLines fills a stats metric's lines. span is the window's bucket
-// length: Beszel sums interface error counts over it, so dividing gives a
-// per-minute rate that compares across windows.
-func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line, span time.Duration) ([]line, string, error) {
+// statsLines fills a stats metric's lines. Beszel sums interface error
+// counts over each bucket, so dividing by bucketLen gives a per-minute rate
+// that compares across windows.
+func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line, bucketLen time.Duration) ([]line, string, error) {
 	what := targetNoun(m.Kind)
 	valid := map[string]bool{}
 	for _, r := range rows {
@@ -542,7 +548,7 @@ func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line, sp
 	}
 	if m.Kind == MetricNetErrors && n > 0 {
 		for i := range lines {
-			perMinute(&lines[i], span)
+			perMinute(&lines[i], bucketLen)
 		}
 	}
 	if since022(m.Kind) && m.Target == "" && n > 0 && n < len(rows) { // a target's gaps are its own absence
@@ -576,11 +582,11 @@ func targetNames(x hub.Stats, k MetricKind) []string {
 
 // perMinute turns a line of event counts per bucket into events per minute,
 // keeping their sum as the window's count.
-func perMinute(l *line, span time.Duration) {
+func perMinute(l *line, bucketLen time.Duration) {
 	count := 0.0
 	for j := range l.samples {
 		count += l.samples[j].v
-		l.samples[j].v /= span.Minutes()
+		l.samples[j].v /= bucketLen.Minutes()
 	}
 	l.count = &count
 }
@@ -675,12 +681,16 @@ func statValue(x hub.Stats, m Metric, i int) (v, hi float64, ok bool) {
 // counts (an agent before 0.22.0), or without the target interface, has no
 // sample.
 func nicCount(nie map[string][4]uint64, target string, part int) (v, hi float64, ok bool) {
+	count := nicErrors
+	if part == 1 {
+		count = nicDiscards
+	}
 	if target != "" {
 		c, found := nie[target]
-		return float64(c[2*part] + c[2*part+1]), 0, found
+		return float64(count(c)), 0, found
 	}
 	for _, c := range nie {
-		v += float64(c[2*part] + c[2*part+1])
+		v += float64(count(c))
 	}
 	return v, 0, nie != nil
 }
@@ -691,39 +701,41 @@ highest bucket first, ties by name, and keeps the top ones.
 
 Beszel stores no per-minute container peaks, so the rank is by the highest
 bucket average. net is sent plus received; disk_io is read plus write and
-leaves out containers without readings (agents before 0.22.0). The first
-line notes how many containers were ranked.
+leaves out containers without readings (agents before 0.22.0).
 */
 func topContainerLines(rows []hub.ContainerStats, m Metric, lines []line, top int) ([]line, string, error) {
-	byName := map[string]*line{}
+	byKey := map[string]*line{}
 	for _, r := range rows {
 		for _, c := range r.Stats {
-			v, ok := topValue(c, m.Target)
-			if !ok {
-				continue
+			if v, ok := topValue(c, m.Target); ok {
+				addSample(byKey, c.Name, lines[0].unit, r.Created.Time, v)
 			}
-			l := byName[c.Name]
-			if l == nil {
-				l = &line{part: c.Name, unit: lines[0].unit}
-				byName[c.Name] = l
-			}
-			l.samples = append(l.samples, bucket{at: r.Created.Time, v: v})
 		}
 	}
-	if len(byName) == 0 {
+	if len(byKey) == 0 {
 		if m.Target == "disk_io" && slices.ContainsFunc(rows, func(r hub.ContainerStats) bool { return len(r.Stats) > 0 }) {
 			return lines, "no container reported disk I/O in this window; agents before 0.22.0 send none", nil
 		}
 		return lines, "no containers in this window", nil
 	}
-	return rank(byName, top, "containers"), "", nil
+	return rank(byKey, top, "containers"), "", nil
+}
+
+// addSample appends v at at to the line named key, making the line first.
+func addSample(byKey map[string]*line, key, unit string, at time.Time, v float64) {
+	l := byKey[key]
+	if l == nil {
+		l = &line{part: key, unit: unit}
+		byKey[key] = l
+	}
+	l.samples = append(l.samples, bucket{at: at, v: v})
 }
 
 // rank orders lines by their highest bucket, ties by name, keeps the top
-// ones, and notes on the first how many there were. byName is not empty.
-func rank(byName map[string]*line, top int, noun string) []line {
-	ranked := make([]line, 0, len(byName))
-	for _, l := range byName {
+// ones, and notes on the first how many there were. byKey is not empty.
+func rank(byKey map[string]*line, top int, noun string) []line {
+	ranked := make([]line, 0, len(byKey))
+	for _, l := range byKey {
 		ranked = append(ranked, *l)
 	}
 	highest := func(l line) float64 {
@@ -778,28 +790,24 @@ func guestLines(rows []hub.GuestStats, s hub.System, m Metric, lines []line) ([]
 // topGuestLines ranks one node's guests by the measure m.Target, like
 // topContainerLines. Lines are "name (vmid)": names need not be unique.
 func topGuestLines(rows []hub.GuestStats, m Metric, lines []line, top int) ([]line, string, error) {
-	byName := map[string]*line{}
+	byKey := map[string]*line{}
 	for _, r := range rows {
 		for _, g := range r.Stats {
-			key := fmt.Sprintf("%s (%d)", g.Name, g.VMID)
-			l := byName[key]
-			if l == nil {
-				l = &line{part: key, unit: lines[0].unit}
-				byName[key] = l
-			}
-			l.samples = append(l.samples, bucket{at: r.Created.Time, v: guestValue(g, m.Target)})
+			addSample(byKey, fmt.Sprintf("%s (%d)", g.Name, g.VMID), lines[0].unit, r.Created.Time, guestValue(g, m.Target))
 		}
 	}
-	if len(byName) == 0 {
+	if len(byKey) == 0 {
 		return lines, "no running Proxmox guests in this window; Beszel keeps history only for running guests, from agents with PROXMOX_TOKEN (Beszel 0.22.0+)", nil
 	}
-	return rank(byName, top, "guests"), "", nil
+	return rank(byKey, top, "guests"), "", nil
 }
 
 // guestValue is one guest's measure in one row: net is sent plus received,
 // disk_io read plus write.
 func guestValue(g hub.GuestStat, measure string) float64 {
 	switch measure {
+	case "cpu":
+		return g.CPU
 	case "mem":
 		return g.MemMB * mib
 	case "net":
@@ -807,7 +815,7 @@ func guestValue(g hub.GuestStat, measure string) float64 {
 	case "disk_io":
 		return float64(g.DiskIO[0] + g.DiskIO[1])
 	}
-	return g.CPU
+	panic("guestValue: unknown measure " + measure) // ParseMetrics admits only topMeasures
 }
 
 // topValue is one container's measure in one row, or false when the row

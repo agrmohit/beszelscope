@@ -170,9 +170,9 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 		}
 		if code := containerProblem(c); code != "" {
 			row.Problems = []Code{code}
-		}
-		if slices.Contains(row.Problems, CodeContainerUnhealthy) {
-			*out.Unhealthy++
+			if code == CodeContainerUnhealthy {
+				*out.Unhealthy++
+			}
 		}
 		switch state {
 		case hub.ContainerStopped:
@@ -190,7 +190,10 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 	}
 	slices.Sort(out.Gone)
 	key := func(r ContainerRow) listKey {
-		return listKey{r.Name, []string{r.Image, r.Stack}, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.State != ""}
+		return listKey{
+			name: r.Name, also: []string{r.Image, r.Stack}, cpu: deref(r.CPUPct), mem: float64(r.MemBytes),
+			problem: len(r.Problems) > 0, notRunning: r.State != "",
+		}
 	}
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "containers", key)
@@ -242,7 +245,7 @@ func services(in DetailInput, o DetailOptions) (*Services, string) {
 	out := &Services{Failed: &failed}
 	var hint string
 	out.Rows, out.Counts, hint = pick(all, o, "services", func(r ServiceRow) listKey {
-		return listKey{r.Name, nil, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, false}
+		return listKey{name: r.Name, cpu: deref(r.CPUPct), mem: float64(r.MemBytes), problem: len(r.Problems) > 0}
 	})
 	if o.Filter != "" && !slices.ContainsFunc(all, func(r ServiceRow) bool { return matches(r.Name, o.Filter) }) {
 		hint = fmt.Sprintf("services: no unit name contains %q", o.Filter)
@@ -252,11 +255,11 @@ func services(in DetailInput, o DetailOptions) (*Services, string) {
 
 // listKey is what the list knobs look at in a row.
 type listKey struct {
-	name     string
-	also     []string // other text filter matches: a container's image and stack
-	cpu, mem float64
-	problem  bool
-	stopped  bool // a stopped container, listed after the running ones
+	name       string
+	also       []string // other text filter matches: a container's image and stack
+	cpu, mem   float64
+	problem    bool
+	notRunning bool // listed after the running ones
 }
 
 /*
@@ -292,7 +295,7 @@ func pick[T any](rows []T, o DetailOptions, what string, key func(T) listKey) ([
 		case SortCPU:
 			c = cmp.Compare(kb.cpu, ka.cpu)
 		}
-		return cmp.Or(trueFirst(ka.problem, kb.problem), trueFirst(kb.stopped, ka.stopped), c, strings.Compare(ka.name, kb.name))
+		return cmp.Or(trueFirst(ka.problem, kb.problem), trueFirst(!ka.notRunning, !kb.notRunning), c, strings.Compare(ka.name, kb.name))
 	})
 	limit := o.Limit
 	if limit <= 0 {

@@ -105,8 +105,8 @@ func pickSystems(req *mcp.CallToolRequest, systems []hub.System, refs, tags []st
 // readLastSeen starts the read of when s last sent data. Beszel's updated
 // time moves on record rewrites, so it is only the fallback.
 func (t *tools) readLastSeen(ctx context.Context, fe *fetcher, in *report.FleetInput, s hub.System) {
-	if s.Info.LastSeen > 0 {
-		return // Beszel 0.22.0+ stores it; report.FleetInput.lastSeen uses it
+	if _, ok := report.HubLastSeen(s); ok {
+		return
 	}
 	readKey(ctx, fe, in.LastSeen, s.ID, func(ctx context.Context) (time.Time, error) { return t.d.Hub.LastStatsAt(ctx, s.ID) })
 }
