@@ -18,6 +18,7 @@ type claims struct {
 	Type         string  `json:"type"`
 	CollectionID string  `json:"collectionId"`
 	Exp          float64 `json:"exp"`
+	Refreshable  bool    `json:"refreshable"` // true only for a login session; static tokens carry false
 }
 
 func (c claims) expiry() time.Time {
@@ -75,6 +76,9 @@ func parseToken(tok string) (claims, error) {
 		return claims{}, errors.New("token has no id claim")
 	case c.Exp <= 0:
 		return claims{}, errors.New("token has no exp claim")
+	case c.Refreshable: // Beszel 0.22.0 lets any user's session token mint and revoke API keys
+		return claims{}, errors.New("token is a login session token, which can create and revoke API keys; " +
+			"use one from Settings > API keys or Impersonate")
 	}
 	return c, nil
 }
