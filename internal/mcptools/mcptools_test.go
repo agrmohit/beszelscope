@@ -336,6 +336,64 @@ func TestFleetStatusMatchesReport(t *testing.T) {
 	}
 }
 
+// TestToolsSelectByTags: both tools that take several servers pick them by
+// tag through pickSystems. Fixture tags: alpha home, laptop; bravo Prod, vps;
+// charlie none.
+func TestToolsSelectByTags(t *testing.T) {
+	cpu := []any{"cpu"}
+	tests := []struct {
+		name string
+		tool string
+		args map[string]any
+		want string // server names in the result, in order
+	}{
+		{name: "fleet: one tag, ignoring case", tool: "fleet_status", args: map[string]any{"tags": []any{"prod"}}, want: "bravo"},
+		{name: "fleet: any tag", tool: "fleet_status", args: map[string]any{"tags": []any{"vps", "home"}}, want: "alpha bravo"},
+		{name: "fleet: systems and tags both narrow", tool: "fleet_status", args: map[string]any{"systems": []any{"charlie", "bravo"}, "tags": []any{"vps"}}, want: "bravo"},
+		{name: "fleet: nothing matches both", tool: "fleet_status", args: map[string]any{"systems": []any{"charlie"}, "tags": []any{"vps"}}, want: ""},
+		{name: "history: tags instead of systems", tool: "metric_history", args: map[string]any{"tags": []any{"VPS"}, "metrics": cpu}, want: "bravo"},
+		{name: "history: systems and tags", tool: "metric_history", args: map[string]any{"systems": []any{"alpha", "bravo"}, "tags": []any{"prod"}, "metrics": cpu}, want: "bravo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			res := callTool(t, connect(t, fixtureHub(t), nil).cs, tt.tool, tt.args, nil)
+			if res.IsError {
+				t.Fatalf("tool error: %s", text(res))
+			}
+			if got := serverNames(t, res); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// serverNames lists, space separated, the servers in a fleet_status or
+// metric_history result.
+func serverNames(t *testing.T, res *mcp.CallToolResult) string {
+	t.Helper()
+	var out struct {
+		Systems []struct { // fleet_status rows
+			Name string `json:"name"`
+		} `json:"systems"`
+		Series []struct { // metric_history: one per server when one metric is asked for
+			System string `json:"system"`
+		} `json:"series"`
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range out.Systems {
+		names = append(names, s.Name)
+	}
+	for _, s := range out.Series {
+		names = append(names, s.System)
+	}
+	return strings.Join(names, " ")
+}
+
 func TestFleetStatusErrors(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -349,6 +407,9 @@ func TestFleetStatusErrors(t *testing.T) {
 		{name: "unknown system", args: map[string]any{"systems": []any{"mail"}}, wantErr: `no system "mail"; known: alpha, bravo, charlie`},
 		{name: "too many systems", args: map[string]any{"systems": manyNames(21)}, wantErr: "systems"},
 		{name: "duplicate systems", args: map[string]any{"systems": []any{"alpha", "alpha"}}, wantErr: "systems"},
+		{name: "unknown tag lists the known ones", args: map[string]any{"tags": []any{"db"}}, wantErr: `no system has tag "db"; known tags: home, laptop, Prod, vps`},
+		{name: "empty tag", args: map[string]any{"tags": []any{""}}, wantErr: "empty tag"},
+		{name: "too many tags", args: map[string]any{"tags": manyNames(21)}, wantErr: "tags"},
 		{name: "unknown argument", args: map[string]any{"verbose": true}, wantErr: "verbose"},
 		{name: "wrong type", args: map[string]any{"problems_only": "yes"}, wantErr: "problems_only"},
 	}
@@ -694,6 +755,7 @@ func TestListing(t *testing.T) {
 			`"readOnlyHint":true`, `"openWorldHint":false`, `"maxItems":20`,
 			`"uniqueItems":true`, `"additionalProperties":false`, "for one named server, call system_detail directly",
 			`"items":{"type":"string"},"maxItems":20,"type":"array"`, "unique prefix works",
+			"Keep servers with any of these Beszel tags, ignoring case; with systems, a server must match both",
 		}},
 		{name: "system_detail definition", got: tool("system_detail"), want: []string{
 			`"readOnlyHint":true`, `"openWorldHint":false`, `"required":["system"]`, `"enum":["summary","core","network","disk","gpu","containers","services","updates"]`,
@@ -703,8 +765,9 @@ func TestListing(t *testing.T) {
 			"security updates first", "natively on Linux", "for trends use metric_history",
 		}},
 		{name: "metric_history definition", got: tool("metric_history"), want: []string{
-			`"readOnlyHint":true`, `"required":["systems","metrics"]`, `"enum":["1h","12h","24h","7d","30d"]`,
-			`"maxItems":5,"minItems":1,"type":"array","uniqueItems":true`, `"maxItems":6,"minItems":1,"type":"array","uniqueItems":true`,
+			`"readOnlyHint":true`, `"required":["metrics"]`, `"enum":["1h","12h","24h","7d","30d"]`,
+			`"maxItems":5,"type":"array","uniqueItems":true`, `"maxItems":20,"type":"array","uniqueItems":true`,
+			`"maxItems":6,"minItems":1,"type":"array","uniqueItems":true`, "instead of or as well as systems",
 			`"maximum":60,"minimum":0`, `"additionalProperties":false`, "true per-minute maximum", "max_bucket_avg is the highest bucket average",
 			"two series per direction", "error listing the valid ones", "24h when omitted",
 		}},

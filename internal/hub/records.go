@@ -192,6 +192,7 @@ type System struct {
 	Host    string     `json:"host"`
 	Port    string     `json:"port"`
 	Status  Status     `json:"status"`
+	Tags    []string   `json:"tags"` // Beszel 0.22.0+; at most 20, unique ignoring case
 	Info    SystemInfo `json:"info"`
 	Updated Time       `json:"updated"`
 }
@@ -503,7 +504,7 @@ func (c *Client) Info(ctx context.Context) (Info, error) {
 
 // Systems returns every system shared with the token's user, by name.
 func (c *Client) Systems(ctx context.Context) ([]System, error) {
-	s, err := list[System](ctx, c, "systems", "id,name,host,port,status,info,updated", "", "name")
+	s, err := list[System](ctx, c, "systems", "id,name,host,port,status,tags,info,updated", "", "name")
 	if err != nil || len(s) > 0 {
 		return s, err
 	}

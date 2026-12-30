@@ -217,9 +217,9 @@ func TestDetailSummary(t *testing.T) {
 			want:     `{"agent":"0.21.1","uptime_s":3600,"cpu_pct":12.3,"mem_pct":70,"disk_pct":50,"temp_hottest_c":48.3,"load_avg":[2,1,1],"load_per_thread":0.25,"net_bytes_per_s":2048,"problems":[{"code":"service_failed","detail":"backup","section":"services","count":1}]}`,
 		},
 		{
-			name: "down: static facts and the status problem, no live numbers",
-			sys:  with(func(s *hub.System) { s.Status, s.Updated = "down", ago(7*time.Minute) }), details: &mac,
-			want: `{"os":"macOS","kernel":"25.0.0","hostname":"mac","arch":"arm64","cpu_model":"Apple M4","cores":10,"threads":10,"mem_total_bytes":17179869184,"problems":[{"code":"status_down","detail":"down for 7m","section":"summary"}]}`,
+			name: "down: tags, static facts and the status problem, no live numbers",
+			sys:  with(func(s *hub.System) { s.Status, s.Updated, s.Tags = "down", ago(7*time.Minute), []string{"home", "mac"} }), details: &mac,
+			want: `{"tags":["home","mac"],"os":"macOS","kernel":"25.0.0","hostname":"mac","arch":"arm64","cpu_model":"Apple M4","cores":10,"threads":10,"mem_total_bytes":17179869184,"problems":[{"code":"status_down","detail":"down for 7m","section":"summary"}]}`,
 		},
 		{
 			name: "zero load average omitted", sys: with(func(s *hub.System) { s.Info.LoadAvg = [3]float64{} }),

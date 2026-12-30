@@ -2,7 +2,10 @@ package mcptools
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -21,7 +24,8 @@ const historyDescription = "Trends for 1-5 servers monitored by the Beszel hub o
 	"points adds a series to plot."
 
 type historyIn struct {
-	Systems []string `json:"systems" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
+	Systems []string `json:"systems,omitempty" jsonschema:"Servers by name or ID, 1-5. Names are case-insensitive and a unique prefix works."`
+	Tags    []string `json:"tags,omitempty" jsonschema:"Servers with any of these Beszel tags, ignoring case, instead of or as well as systems (a server must then match both); at most 5 servers in all."`
 	Metrics []string `json:"metrics" jsonschema:"1-6 metrics as kind or kind:target: cpu, cpu_iowait, mem, swap, disk[:mount], disk_io, net[:interface], load, temp[:sensor] (hottest sensor when no target), gpu[:id] (busiest GPU when no target), container:<name>, monitor:<target>."`
 	Window  string   `json:"window,omitempty" jsonschema:"1h, 12h, 24h, 7d or 30d; 24h when omitted."`
 	Points  int      `json:"points,omitempty" jsonschema:"Points per series to plot, as [age_s, value]; none when omitted."`
@@ -29,7 +33,8 @@ type historyIn struct {
 
 func addHistory(s *mcp.Server, t *tools) {
 	in := inputSchema[historyIn]("metric_history")
-	array(in.Properties["systems"], 1, report.MaxHistorySystems)
+	array(in.Properties["systems"], 0, report.MaxHistorySystems)
+	array(in.Properties["tags"], 0, maxTags)
 	array(in.Properties["metrics"], 1, report.MaxMetrics)
 	window := in.Properties["window"]
 	for _, w := range report.Windows {
@@ -55,13 +60,27 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 	if err != nil {
 		return nil, report.HistoryResult{}, err
 	}
+	if len(in.Systems) == 0 && len(in.Tags) == 0 {
+		return nil, report.HistoryResult{}, errors.New("name 1-5 servers in systems, or pick them by tags")
+	}
 	systems, ask, err := t.systems(ctx, req)
 	if ask != nil || err != nil {
 		return ask, report.HistoryResult{}, err
 	}
-	picked, ask, err := resolveAll(req, systems, in.Systems)
+	picked, ask, err := pickSystems(req, systems, in.Systems, in.Tags)
 	if ask != nil || err != nil {
 		return ask, report.HistoryResult{}, err
+	}
+	switch n := len(picked); {
+	case n == 0:
+		return nil, report.HistoryResult{}, errors.New("no server matches both systems and tags")
+	case n > report.MaxHistorySystems:
+		names := make([]string, n)
+		for i, s := range picked {
+			names[i] = s.Name
+		}
+		return nil, report.HistoryResult{}, fmt.Errorf("%d servers match these tags (%s); metric_history takes at most %d, so narrow them with systems",
+			n, strings.Join(names, ", "), report.MaxHistorySystems)
 	}
 
 	input := report.HistoryInput{Now: now, TokenExpiresAt: t.d.TokenExpiresAt, Window: w, Systems: make([]report.SystemHistory, len(picked))}

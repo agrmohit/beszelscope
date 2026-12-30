@@ -1,7 +1,9 @@
 package mcptools
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,6 +11,54 @@ import (
 
 	"github.com/agrmohit/beszelscope/internal/hub"
 )
+
+func TestPickSystems(t *testing.T) {
+	systems := []hub.System{
+		{ID: "aaaaaaaaaaaaaa1", Name: "web", Tags: []string{"prod"}},
+		{ID: "aaaaaaaaaaaaaa2", Name: "db", Tags: []string{"Prod", "data"}},
+		{ID: "aaaaaaaaaaaaaa3", Name: "nas", Tags: []string{"home"}},
+		{ID: "aaaaaaaaaaaaaa4", Name: "old"},
+	}
+	tests := []struct {
+		name string
+		refs []string
+		tags []string
+		want string // names joined by a space, or "error: " and the message
+	}{
+		{name: "neither means all", want: "web db nas old"},
+		{name: "tags only", tags: []string{"prod"}, want: "web db"},
+		{name: "names only", refs: []string{"nas", "web"}, want: "nas web"},
+		{name: "names and tags must both match, name order kept", refs: []string{"db", "nas", "web"}, tags: []string{"PROD"}, want: "db web"},
+		{name: "names and tags matching nothing", refs: []string{"nas"}, tags: []string{"data"}, want: ""},
+		{name: "unknown tag lists every tag, not just the named systems'", refs: []string{"nas"}, tags: []string{"x"}, want: `error: no system has tag "x"; known tags: data, home, prod`},
+		{name: "unknown name before tags are checked", refs: []string{"mail"}, tags: []string{"x"}, want: `error: no system "mail"; known: db, nas, old, web`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			all := slices.Clone(systems)
+			req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}
+			picked, ask, err := pickSystems(req, all, tt.refs, tt.tags)
+			if ask != nil {
+				t.Fatalf("unexpected question %+v", ask)
+			}
+			got := "error: " + fmt.Sprint(err)
+			if err == nil {
+				names := make([]string, len(picked))
+				for i, s := range picked {
+					names[i] = s.Name
+				}
+				got = strings.Join(names, " ")
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+			if !reflect.DeepEqual(all, systems) {
+				t.Errorf("the hub's system list was changed: %+v", all)
+			}
+		})
+	}
+}
 
 // TestResolveAll covers name selection without ambiguity; asking the user
 // is TestAmbiguousNameElicitation.

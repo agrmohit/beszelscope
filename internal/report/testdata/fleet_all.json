@@ -12,6 +12,10 @@
     {
       "name": "alpha",
       "status": "down",
+      "tags": [
+        "home",
+        "laptop"
+      ],
       "problems": [
         {
           "code": "status_down",
@@ -23,6 +27,10 @@
     {
       "name": "bravo",
       "status": "up",
+      "tags": [
+        "Prod",
+        "vps"
+      ],
       "age_s": 31,
       "cpu_pct": 7,
       "mem_pct": 66.8,

@@ -116,6 +116,7 @@ type Counts struct {
 type Row struct {
 	Name          string     `json:"name"`
 	Status        hub.Status `json:"status"`
+	Tags          []string   `json:"tags,omitempty"`
 	AgeS          *int64     `json:"age_s,omitempty"`
 	LastSeenAgoS  *int64     `json:"last_seen_ago_s,omitempty"`
 	CPUPct        *float64   `json:"cpu_pct,omitempty"`
@@ -223,7 +224,7 @@ func TokenWarning(now, expires time.Time) []string {
 }
 
 func buildRow(in FleetInput, s hub.System) Row {
-	row := Row{Name: s.Name, Status: s.Status}
+	row := Row{Name: s.Name, Status: s.Status, Tags: s.Tags}
 	if s.Status != hub.StatusUp {
 		seen, none := in.lastSeen(s)
 		if !none {
