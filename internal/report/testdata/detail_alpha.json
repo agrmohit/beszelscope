@@ -5,6 +5,10 @@
     "status": "down"
   },
   "summary": {
+    "tags": [
+      "home",
+      "laptop"
+    ],
     "os": "macOS 27.0.1",
     "hostname": "alpha",
     "arch": "arm64",

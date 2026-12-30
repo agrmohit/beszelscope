@@ -10,6 +10,10 @@
     "services: 34 of 59 rows not shown; raise limit (max 200) or use filter"
   ],
   "summary": {
+    "tags": [
+      "Prod",
+      "vps"
+    ],
     "os": "Fedora Linux 44 (Forty Four)",
     "kernel": "7.2.13-200.fc44.aarch64",
     "hostname": "bravo",

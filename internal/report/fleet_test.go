@@ -3,6 +3,7 @@ package report
 import (
 	"encoding/json"
 	"flag"
+	"fmt"
 	"math"
 	"os"
 	"reflect"
@@ -67,6 +68,49 @@ func TestResolve(t *testing.T) {
 			}
 			if err != nil || got.ID != tt.want {
 				t.Errorf("got %q (err %v), want %q", got.ID, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestByTags(t *testing.T) {
+	systems := []hub.System{
+		{ID: "1", Name: "web-01", Tags: []string{"Prod", "web"}},
+		{ID: "2", Name: "web-02", Tags: []string{"staging", "web"}},
+		{ID: "3", Name: "nas", Tags: []string{"home"}},
+		{ID: "4", Name: "laptop"},
+	}
+	untagged := []hub.System{{ID: "4", Name: "laptop"}}
+	tests := []struct {
+		name    string
+		systems []hub.System
+		tags    []string
+		want    string // IDs in order, or "error: " and the message
+	}{
+		{name: "no tags keeps every system", systems: systems, want: "1234"},
+		{name: "one tag", systems: systems, tags: []string{"web"}, want: "12"},
+		{name: "tag ignores case", systems: systems, tags: []string{"prod"}, want: "1"},
+		{name: "any tag matches, input order kept", systems: systems, tags: []string{"home", "prod"}, want: "13"},
+		{name: "a repeated tag counts once", systems: systems, tags: []string{"web", "WEB"}, want: "12"},
+		{name: "a system with two of the tags appears once", systems: systems, tags: []string{"prod", "web"}, want: "12"},
+		{name: "unknown tag lists the known ones", systems: systems, tags: []string{"web", "db"}, want: `error: no system has tag "db"; known tags: home, Prod, staging, web`},
+		{name: "empty tag", systems: systems, tags: []string{""}, want: "error: empty tag"},
+		{name: "no system has tags", systems: untagged, tags: []string{"web"}, want: `error: no system has tag "web"; no system has tags`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			picked, err := ByTags(tt.systems, tt.tags)
+			got := "error: " + fmt.Sprint(err)
+			if err == nil {
+				ids := make([]string, len(picked))
+				for i, s := range picked {
+					ids[i] = s.ID
+				}
+				got = strings.Join(ids, "")
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -355,6 +399,20 @@ func TestFleetRow(t *testing.T) {
 				return s
 			}(),
 			want: `{"name":"web","status":"up","age_s":30,"mem_pct":70,"disk_pct":50,"temp_hottest_c":48.3,"load_per_thread":0.25,"net_bytes_per_s":2048,"uptime_s":3600,"agent":"0.21.1"}`,
+		},
+		{
+			name: "tags follow the status",
+			sys: func() hub.System {
+				s := sys
+				s.Tags = []string{"prod", "web"}
+				return s
+			}(),
+			want: `{"name":"web","status":"up","tags":["prod","web"],"age_s":30,"cpu_pct":12.3,"mem_pct":70,"disk_pct":50,"temp_hottest_c":48.3,"load_per_thread":0.25,"net_bytes_per_s":2048,"uptime_s":3600,"agent":"0.21.1"}`,
+		},
+		{
+			name: "down: tags kept, no live metrics",
+			sys:  hub.System{Name: "web", Status: "down", Tags: []string{"home"}, Updated: ago(2 * time.Minute), Info: sys.Info},
+			want: `{"name":"web","status":"down","tags":["home"],"last_seen_ago_s":120,"problems":[{"code":"status_down","detail":"down for 2m","section":"summary"}]}`,
 		},
 		{
 			name: "down: no live metrics",

@@ -75,6 +75,7 @@ type SystemRef struct {
 // Summary is Beszel's info bar plus the fleet row's numbers and problems.
 // Live numbers are present only while the system is up.
 type Summary struct {
+	Tags          []string       `json:"tags,omitempty"`
 	OS            string         `json:"os,omitempty"`
 	Kernel        string         `json:"kernel,omitempty"`
 	Hostname      string         `json:"hostname,omitempty"`
@@ -216,7 +217,7 @@ func detailReadsFailed(in DetailInput, summary bool) []string {
 }
 
 func summary(in DetailInput, row Row) *Summary {
-	out := &Summary{Problems: row.Problems}
+	out := &Summary{Tags: row.Tags, Problems: row.Problems}
 	if d := in.Details.Val; d != nil {
 		out.OS, out.Kernel, out.Hostname, out.Arch = osName(*d), d.Kernel, d.Hostname, d.Arch
 		out.CPUModel, out.Cores, out.Threads, out.MemTotalBytes = d.CPU, d.Cores, d.Threads, d.Memory

@@ -69,6 +69,31 @@ func resolveAll(req *mcp.CallToolRequest, systems []hub.System, refs []string) (
 	return picked, nil, nil
 }
 
+// maxTags is the most tags Beszel lets a system carry (MaxTags in
+// internal/hub/systems/tags.go), and the most a filter may name.
+const maxTags = 20
+
+// pickSystems resolves refs (every system when there are none), then keeps
+// those carrying any of tags. Tags are checked against every system, so an
+// unknown tag's error lists all of them.
+func pickSystems(req *mcp.CallToolRequest, systems []hub.System, refs, tags []string) ([]hub.System, *mcp.CallToolResult, error) {
+	picked, ask, err := resolveAll(req, systems, refs)
+	if ask != nil || err != nil || len(tags) == 0 {
+		return picked, ask, err
+	}
+	tagged, err := report.ByTags(systems, tags)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := []hub.System{} // a new slice: picked may be the caller's
+	for _, s := range picked {
+		if slices.ContainsFunc(tagged, func(x hub.System) bool { return x.ID == s.ID }) {
+			out = append(out, s)
+		}
+	}
+	return out, nil, nil
+}
+
 // readLastSeen starts the read of when s last sent data. Beszel's updated
 // time moves on record rewrites, so it is only the fallback.
 func (t *tools) readLastSeen(ctx context.Context, fe *fetcher, in *report.FleetInput, s hub.System) {

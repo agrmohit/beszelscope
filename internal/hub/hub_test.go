@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,7 +82,8 @@ func TestDecodesFixtures(t *testing.T) {
 	}{
 		{"systems", "hub/systems.json", func(t *testing.T, c *Client, want int) {
 			s, err := c.Systems(t.Context())
-			if err != nil || len(s) != want || s[0].Name != "alpha" || s[1].Info.AgentVersion == "" {
+			if err != nil || len(s) != want || s[0].Name != "alpha" || s[1].Info.AgentVersion == "" ||
+				!slices.Equal(s[1].Tags, []string{"Prod", "vps"}) || s[2].Tags != nil {
 				t.Errorf("got %d systems, err %v, first %+v", len(s), err, s)
 			}
 		}},
@@ -192,7 +194,7 @@ func TestRequestShape(t *testing.T) {
 		{
 			name: "systems", call: func(ctx context.Context, c *Client) error { _, err := c.Systems(ctx); return err },
 			wantPath: "/api/collections/systems/records", wantSort: "name",
-			wantFields: "id,name,host,port,status,info,updated",
+			wantFields: "id,name,host,port,status,tags,info,updated",
 		},
 		{
 			name: "under a base path", base: "/beszel",

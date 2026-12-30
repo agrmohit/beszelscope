@@ -12,7 +12,7 @@ import (
 
 // Sent to the model as the tool description; rewording changes behaviour.
 const fleetDescription = "Health of every server monitored by the Beszel hub, one compact row per server. " +
-	"Each row has status, CPU %, memory %, the fullest disk %, the hottest temperature sensor, load per CPU thread, " +
+	"Each row has status, Beszel tags, CPU %, memory %, the fullest disk %, the hottest temperature sensor, load per CPU thread, " +
 	"network bytes per second, uptime, agent version and how old the data is. " +
 	"It also lists problems: down, paused or pending servers, stale data, failed systemd units, " +
 	"unhealthy, crashed or vanished containers, SMART and storage-pool faults, packet loss on network monitors, " +
@@ -23,6 +23,7 @@ const fleetDescription = "Health of every server monitored by the Beszel hub, on
 
 type fleetIn struct {
 	Systems      []string `json:"systems,omitempty" jsonschema:"Servers to include, by name or ID; omit for all. Names are case-insensitive and a unique prefix works; an unknown or ambiguous name returns an error listing the valid ones."`
+	Tags         []string `json:"tags,omitempty" jsonschema:"Keep servers with any of these Beszel tags, ignoring case; with systems, a server must match both. An unknown tag returns an error listing the known ones."`
 	ProblemsOnly bool     `json:"problems_only,omitempty" jsonschema:"Return only servers with problems. The counts block (total, up, down, with problems) still covers every server."`
 }
 
@@ -31,6 +32,7 @@ const maxFleetSystems = 20
 func addFleet(s *mcp.Server, t *tools) {
 	in := inputSchema[fleetIn]("fleet_status")
 	array(in.Properties["systems"], 0, maxFleetSystems)
+	array(in.Properties["tags"], 0, maxTags)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "fleet_status",
 		Description: fleetDescription,
@@ -45,7 +47,7 @@ func (t *tools) fleet(ctx context.Context, req *mcp.CallToolRequest, in fleetIn)
 	if ask != nil || err != nil {
 		return ask, report.FleetResult{}, err
 	}
-	picked, ask, err := resolveAll(req, systems, in.Systems)
+	picked, ask, err := pickSystems(req, systems, in.Systems, in.Tags)
 	if ask != nil || err != nil {
 		return ask, report.FleetResult{}, err
 	}

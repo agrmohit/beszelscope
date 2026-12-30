@@ -3,7 +3,9 @@
 package report
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -45,6 +47,56 @@ func Resolve(systems []hub.System, ref string) (hub.System, error) {
 		}
 	}
 	return hub.System{}, fmt.Errorf("no system %q; known: %s", ref, names(systems))
+}
+
+// ByTags keeps the systems carrying any of tags, ignoring case, in their
+// given order. Every tag must be on some system, so a typo is an error
+// listing the known tags, not an empty answer.
+func ByTags(systems []hub.System, tags []string) ([]hub.System, error) {
+	if len(tags) == 0 {
+		return systems, nil
+	}
+	known := knownTags(systems)
+	want := map[string]bool{}
+	for _, t := range tags {
+		if t == "" {
+			return nil, errors.New("empty tag")
+		}
+		if _, ok := known[strings.ToLower(t)]; !ok {
+			return nil, unknownTag(t, known)
+		}
+		want[strings.ToLower(t)] = true
+	}
+	var out []hub.System
+	for _, s := range systems {
+		if slices.ContainsFunc(s.Tags, func(t string) bool { return want[strings.ToLower(t)] }) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// knownTags maps each tag in lower case to the first spelling seen.
+func knownTags(systems []hub.System) map[string]string {
+	known := map[string]string{}
+	for _, s := range systems {
+		for _, t := range s.Tags {
+			if _, ok := known[strings.ToLower(t)]; !ok {
+				known[strings.ToLower(t)] = t
+			}
+		}
+	}
+	return known
+}
+
+func unknownTag(tag string, known map[string]string) error {
+	if len(known) == 0 {
+		return fmt.Errorf("no system has tag %q; no system has tags", tag)
+	}
+	list := slices.SortedFunc(maps.Values(known), func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+	return fmt.Errorf("no system has tag %q; known tags: %s", tag, strings.Join(list, ", "))
 }
 
 // AmbiguousError means a name matched more than one system.

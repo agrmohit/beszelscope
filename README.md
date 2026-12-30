@@ -242,9 +242,9 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 | Tool | What it answers |
 | --- | --- |
-| `fleet_status` | One line per system: status, CPU, memory, fullest disk, temperature, load and uptime. It flags problems such as a system down, failed services, unhealthy, crashed or vanished containers, failing drives, degraded storage pools, packet loss, expiring certificates and pending security updates. |
+| `fleet_status` | One line per system: status, tags, CPU, memory, fullest disk, temperature, load and uptime. Systems can be picked by name or tag. It flags problems such as a system down, failed services, unhealthy, crashed or vanished containers, failing drives, degraded storage pools, packet loss, expiring certificates and pending security updates. |
 | `system_detail` | Everything about one system, in the same sections as Beszel's own pages: summary, core (CPU, memory, sensors), network, disk, GPU, containers, services and updates. Long container and service lists can be filtered, sorted and capped. |
-| `metric_history` | Trends for up to five systems over the last hour, 12 hours, day, week or 30 days: average, low, high, latest value and how much of the period has data. |
+| `metric_history` | Trends for up to five systems, by name or tag, over the last hour, 12 hours, day, week or 30 days: average, low, high, latest value and how much of the period has data. |
 
 ## Limits
 

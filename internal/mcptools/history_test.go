@@ -3,6 +3,7 @@ package mcptools
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -12,10 +13,11 @@ func TestMetricHistoryErrors(t *testing.T) {
 		name    string
 		fail    map[string]error
 		args    map[string]any
-		wantErr string
+		wantErr string   // "" expects success
 		unread  []string // checked before any hub read
+		extra   int      // more up servers tagged vps, named vps-1 on
 	}{
-		{name: "no arguments", args: nil, wantErr: "systems"},
+		{name: "no arguments", args: nil, wantErr: "metrics"},
 		{name: "no metrics", args: map[string]any{"systems": []any{"bravo"}}, wantErr: "metrics"},
 		{name: "empty systems", args: map[string]any{"systems": []any{}, "metrics": []any{"cpu"}}, wantErr: "systems"},
 		{name: "six systems", args: map[string]any{"systems": []any{"a", "b", "c", "d", "e", "f"}, "metrics": []any{"cpu"}}, wantErr: "systems"},
@@ -37,6 +39,14 @@ func TestMetricHistoryErrors(t *testing.T) {
 			name: "unknown monitor lists the valid ones", args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"monitor:https://nope/"}},
 			wantErr: `bravo has no network monitor "https://nope/"; valid: https://example.com/`,
 		},
+		{name: "neither systems nor tags", args: map[string]any{"metrics": []any{"cpu"}}, wantErr: "name 1-5 servers in systems, or pick them by tags", unread: []string{"Systems"}},
+		{name: "unknown tag", args: map[string]any{"tags": []any{"db"}, "metrics": []any{"cpu"}}, wantErr: `no system has tag "db"; known tags: home, laptop, Prod, vps`},
+		{name: "systems and tags match nothing", args: map[string]any{"systems": []any{"charlie"}, "tags": []any{"vps"}, "metrics": []any{"cpu"}}, wantErr: "no server matches both systems and tags"},
+		{
+			name: "a tag on more than 5 servers", extra: 5, args: map[string]any{"tags": []any{"vps"}, "metrics": []any{"cpu"}},
+			wantErr: "6 servers match these tags (bravo, vps-1, vps-2, vps-3, vps-4, vps-5); metric_history takes at most 5, so narrow them with systems",
+		},
+		{name: "a tag on exactly 5 servers is fine", extra: 4, args: map[string]any{"tags": []any{"vps"}, "metrics": []any{"cpu"}}},
 		{name: "hub read fails", fail: map[string]error{"Systems": errors.New("HTTP 503")}, args: map[string]any{"systems": []any{"bravo"}, "metrics": []any{"cpu"}}, wantErr: "HTTP 503"},
 	}
 	for _, tt := range tests {
@@ -46,7 +56,18 @@ func TestMetricHistoryErrors(t *testing.T) {
 			for k, v := range tt.fail {
 				h.fail[k] = v
 			}
+			for i := range tt.extra {
+				s := h.systems[1] // bravo, up
+				s.ID, s.Name = fmt.Sprintf("e0000000000000%d", i+1), fmt.Sprintf("vps-%d", i+1)
+				h.systems = append(h.systems, s)
+			}
 			res := callTool(t, connect(t, h, nil).cs, "metric_history", tt.args, nil)
+			if tt.wantErr == "" {
+				if res.IsError {
+					t.Errorf("tool error: %s", text(res))
+				}
+				return
+			}
 			if !res.IsError || !strings.Contains(text(res), tt.wantErr) {
 				t.Errorf("IsError=%v text=%q; want an error containing %q", res.IsError, text(res), tt.wantErr)
 			}

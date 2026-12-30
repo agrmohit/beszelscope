@@ -14,7 +14,7 @@ import (
 // Sent to the model as the tool description; rewording changes behaviour.
 const detailDescription = "Current detail for one server monitored by the Beszel hub. " +
 	"Pick the server by name or ID, and pick sections; without sections you get summary. " +
-	"summary has OS, kernel, hostname, CPU model and core count, total memory, uptime, " +
+	"summary has tags, OS, kernel, hostname, CPU model and core count, total memory, uptime, " +
 	"the headline numbers (CPU, memory, fullest disk, load average and load per CPU thread, network, GPU, battery) " +
 	"and this server's problems. " +
 	"core has CPU use in total, by state (user, system, iowait, steal, ...) and per core, " +
