@@ -25,7 +25,7 @@ const detailDescription = "Current detail for one server monitored by the Beszel
 	"disk has each filesystem's size in GiB, use, inodes and I/O, ZFS and btrfs pools with scrub progress, and SMART health per drive; " +
 	"for a down server it still shows the last SMART and pool results. " +
 	"gpu has each GPU's use, memory and power. " +
-	"containers has containers with state (running, stopped or crashed), compose stack, health, CPU, memory, network and disk I/O. " +
+	"containers has containers with state (stopped or crashed; running when absent), compose stack, health, CPU, memory, network and disk I/O. " +
 	"Agents keep stopped containers only with DOCKER_STOPPED_CONTAINERS=true; otherwise Beszel drops a stopped container " +
 	"within 10 minutes, and containers that stopped in the last hour are listed in gone. " +
 	"services has systemd units with state, CPU and memory. " +

@@ -3,7 +3,6 @@
 package report
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -59,9 +58,6 @@ func ByTags(systems []hub.System, tags []string) ([]hub.System, error) {
 	known := knownTags(systems)
 	want := map[string]bool{}
 	for _, t := range tags {
-		if t == "" {
-			return nil, errors.New("empty tag")
-		}
 		if _, ok := known[strings.ToLower(t)]; !ok {
 			return nil, unknownTag(t, known)
 		}

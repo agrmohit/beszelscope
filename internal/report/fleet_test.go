@@ -95,7 +95,7 @@ func TestByTags(t *testing.T) {
 		{name: "a repeated tag counts once", systems: systems, tags: []string{"web", "WEB"}, want: "12"},
 		{name: "a system with two of the tags appears once", systems: systems, tags: []string{"prod", "web"}, want: "12"},
 		{name: "unknown tag lists the known ones", systems: systems, tags: []string{"web", "db"}, want: `error: no system has tag "db"; known tags: home, Prod, staging, web`},
-		{name: "empty tag", systems: systems, tags: []string{""}, want: "error: empty tag"},
+		{name: "empty tag", systems: systems, tags: []string{""}, want: `error: no system has tag ""; known tags: home, Prod, staging, web`},
 		{name: "no system has tags", systems: untagged, tags: []string{"web"}, want: `error: no system has tag "web"; no system has tags`},
 	}
 	for _, tt := range tests {
@@ -270,11 +270,15 @@ func TestFleetProblems(t *testing.T) {
 			want: nil,
 		},
 		{
-			name: "a stale crashed row is gone, not crashed",
+			// With DOCKER_STOPPED_CONTAINERS=true, a stale row that last said
+			// stopped or crashed is a container removed after it stopped.
+			name: "a removed container that had already stopped or crashed is neither gone nor crashed",
 			in: FleetInput{Systems: []hub.System{sys}, Containers: ok([]hub.Container{
 				{System: sys.ID, Name: "oom", Status: "Exited (137) 5 minutes ago", Updated: now.Add(-4 * time.Minute).UnixMilli()},
+				{System: sys.ID, Name: "old-job", Status: "Exited (0) 3 weeks ago", Updated: now.Add(-30 * time.Minute).UnixMilli()},
+				{System: sys.ID, Name: "app", Status: "Up 2 hours", Updated: now.Add(-4 * time.Minute).UnixMilli()},
 			})},
-			want: []string{"web: container_gone(1)@containers: oom"},
+			want: []string{"web: container_gone(1)@containers: app"},
 		},
 		{
 			name: "smart failed and warning; model preferred",

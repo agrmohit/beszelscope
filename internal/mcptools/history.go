@@ -130,8 +130,6 @@ func (t *tools) history(ctx context.Context, req *mcp.CallToolRequest, in histor
 		return ask, report.HistoryResult{}, err
 	}
 	switch n := len(picked); {
-	case n == 0:
-		return nil, report.HistoryResult{}, errors.New("no server matches both systems and tags")
 	case n > report.MaxHistorySystems:
 		names := make([]string, n)
 		for i, s := range picked {

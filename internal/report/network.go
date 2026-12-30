@@ -100,7 +100,7 @@ func network(in DetailInput) *Network {
 			if n.WiFiProfiles == nil {
 				n.WiFiProfiles = map[string]string{}
 			}
-			n.WiFiProfiles[name] = w.Profile
+			n.WiFiProfiles[name] = clip(w.Profile)
 		}
 	}
 	for _, m := range in.Monitors.Val {

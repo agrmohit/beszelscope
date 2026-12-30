@@ -84,7 +84,7 @@ type ContainerRow struct {
 	Image        string   `json:"image"`
 	Stack        string   `json:"stack,omitempty"` // Compose project or Swarm stack; Beszel 0.22.0+
 	Status       string   `json:"status"`          // Docker's text, e.g. "Up 3 days"
-	State        string   `json:"state"`           // running, stopped or crashed; see hub.Container.State
+	State        string   `json:"state,omitempty"` // stopped or crashed; absent means running; see hub.Container.State
 	Health       string   `json:"health"`          // none, starting, healthy, unhealthy or unknown
 	CPUPct       *float64 `json:"cpu_pct,omitempty"`
 	MemBytes     uint64   `json:"mem_bytes"`
@@ -158,9 +158,12 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 		}
 		state := c.State()
 		row := ContainerRow{
-			Name: c.Name, Image: c.Image, Stack: c.Stack, Status: c.Status, State: string(state), Health: c.Health.String(),
+			Name: c.Name, Image: c.Image, Stack: clip(c.Stack), Status: c.Status, Health: c.Health.String(),
 			CPUPct: round(c.CPU, 2), MemBytes: uint64(c.MemoryMiB * mib), NetBytesPerS: uint64(c.NetBytes),
 			AgeS: ageS(in.Now, time.UnixMilli(c.Updated)),
+		}
+		if state != hub.ContainerRunning {
+			row.State = string(state)
 		}
 		if c.DiskIO {
 			row.DiskReadBytesPerS, row.DiskWriteBytesPerS = new(uint64(c.DiskRead)), new(uint64(c.DiskWrite))
@@ -186,20 +189,28 @@ func containers(in DetailInput, o DetailOptions) (*Containers, string) {
 		}
 	}
 	slices.Sort(out.Gone)
+	key := func(r ContainerRow) listKey {
+		return listKey{r.Name, []string{r.Image, r.Stack}, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.State != ""}
+	}
 	var hint string
-	out.Rows, out.Counts, hint = pick(all, o, "containers", func(r ContainerRow) listKey {
-		return listKey{r.Name, []string{r.Image, r.Stack}, deref(r.CPUPct), float64(r.MemBytes), len(r.Problems) > 0, r.State != string(hub.ContainerRunning)}
-	})
-	const kept = "Beszel keeps stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"
+	out.Rows, out.Counts, hint = pick(all, o, "containers", key)
 	switch {
 	case len(all) == 0 && len(out.Gone) == 0:
-		out.Absent = []string{"containers: none reported; " + kept}
-	case o.Filter != "" && len(out.Gone) == 0 && !slices.ContainsFunc(all, func(r ContainerRow) bool {
-		return matches(r.Name, o.Filter) || matches(r.Image, o.Filter) || matches(r.Stack, o.Filter)
-	}):
-		hint = fmt.Sprintf("containers: no container's name, image or stack contains %q; %s", o.Filter, kept)
+		out.Absent = []string{"containers: none running; Beszel lists stopped containers only when the agent sets DOCKER_STOPPED_CONTAINERS=true"}
+	case len(out.Gone) == 0 && !slices.ContainsFunc(all, func(r ContainerRow) bool { return key(r).matches(o.Filter) }):
+		hint = fmt.Sprintf("containers: no container's name, image or stack contains %q", o.Filter)
 	}
 	return out, hint
+}
+
+// clip cuts free text that anyone able to start a container or join a
+// network can set, such as a compose stack label, before it reaches the model.
+func clip(s string) string {
+	const maxLen = 64
+	if r := []rune(s); len(r) > maxLen {
+		return string(r[:maxLen-3]) + "..."
+	}
+	return s
 }
 
 func services(in DetailInput, o DetailOptions) (*Services, string) {
@@ -332,7 +343,7 @@ func rowStale(now time.Time, updated int64) bool {
 // goneContainers lists the containers of system that stopped within the
 // last hour: stale rows, and names in the 10m history with no row now. A
 // recreated container has a new ID, so its stale old row sits beside a live
-// one for 10 minutes; a name with a live row is never gone.
+// one until Beszel's hourly cleanup; a name with a live row is never gone.
 func goneContainers(in FleetInput, system string) []string {
 	live, seen := map[string]bool{}, map[string]bool{}
 	for _, c := range in.Containers.Val {
@@ -348,7 +359,9 @@ func goneContainers(in FleetInput, system string) []string {
 		}
 	}
 	for _, c := range in.Containers.Val {
-		if c.System == system && rowStale(in.Now, c.Updated) {
+		// A row that last said stopped or crashed went stale because the
+		// container was removed after it stopped: not news.
+		if c.System == system && rowStale(in.Now, c.Updated) && c.State() == hub.ContainerRunning {
 			add(c.Name)
 		}
 	}

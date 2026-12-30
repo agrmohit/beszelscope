@@ -24,7 +24,7 @@ const fleetDescription = "Health of every server monitored by the Beszel hub, on
 type fleetIn struct {
 	Systems      []string `json:"systems,omitempty" jsonschema:"Servers to include, by name or ID; omit for all. Names are case-insensitive and a unique prefix works; an unknown or ambiguous name returns an error listing the valid ones."`
 	Tags         []string `json:"tags,omitempty" jsonschema:"Keep servers with any of these Beszel tags, ignoring case; with systems, a server must match both. An unknown tag returns an error listing the known ones."`
-	ProblemsOnly bool     `json:"problems_only,omitempty" jsonschema:"Return only servers with problems. The counts block (total, up, down, with problems) still covers every server."`
+	ProblemsOnly bool     `json:"problems_only,omitempty" jsonschema:"Return only servers with problems. The counts block (total, up, down, with problems) still covers every server that systems and tags keep."`
 }
 
 const maxFleetSystems = 20

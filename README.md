@@ -259,7 +259,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 - **Token storage on macOS.** It uses Apple's `security` tool, so any program running as you can read the token without a prompt. That avoids password dialogs and code signing. The token can only read, but it can read everything the beszelscope user can see.
 - **Package updates.** They are reported only for systems whose Beszel agent runs directly on Linux, not in a container. beszelscope says when that is why a system has none.
-- **Containers.** Stopped containers appear only when the agent sets `DOCKER_STOPPED_CONTAINERS=true`, each marked running, stopped or crashed. Otherwise Beszel forgets a stopped container within 10 minutes, and beszelscope lists those that stopped in the last hour.
+- **Containers.** Stopped containers appear only when the agent sets `DOCKER_STOPPED_CONTAINERS=true`, each marked stopped or crashed. Otherwise Beszel forgets a stopped container within 10 minutes, and beszelscope lists those that stopped in the last hour.
 - **Short spikes.** They can hide in long periods. Beszel keeps true peaks for CPU, memory, total network traffic, disk activity and monitor latency. Other readings, such as temperature or a single network interface, are averaged over each time slot.
 
 ## Beszel version
