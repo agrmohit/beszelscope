@@ -48,6 +48,17 @@ type detailIn struct {
 // every 60 s, so 5 minutes allows a few missed polls.
 const latestWithin = 5 * time.Minute
 
+// latest reads systemID's newest 1m stats sample from the last
+// latestWithin, or nil when there is none.
+func (t *tools) latest(ctx context.Context, systemID string, now time.Time) (*hub.SystemStats, error) {
+	rows, err := t.d.Hub.SystemStats(ctx, systemID, hub.Stat1m, now.Add(-latestWithin))
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	newest := slices.MaxFunc(rows, func(a, b hub.SystemStats) int { return a.Created.Compare(b.Created.Time) })
+	return &newest, nil
+}
+
 func addDetail(s *mcp.Server, t *tools) {
 	in := inputSchema[detailIn]("system_detail")
 	sections := in.Properties["sections"]
@@ -119,15 +130,9 @@ func (t *tools) detail(ctx context.Context, req *mcp.CallToolRequest, in detailI
 		read(ctx, &fe, &input.Smart, t.d.Hub.SmartDevices)
 		read(ctx, &fe, &input.Pools, t.d.Hub.ZfsPools)
 	}
-	if (want(report.SectionCore) || want(report.SectionNetwork) || want(report.SectionDisk) || want(report.SectionGPU)) && up {
-		read(ctx, &fe, &input.Latest, func(ctx context.Context) (*hub.SystemStats, error) {
-			rows, err := t.d.Hub.SystemStats(ctx, sys.ID, hub.Stat1m, now.Add(-latestWithin))
-			if err != nil || len(rows) == 0 {
-				return nil, err
-			}
-			newest := slices.MaxFunc(rows, func(a, b hub.SystemStats) int { return a.Created.Compare(b.Created.Time) })
-			return &newest, nil
-		})
+	live := want(report.SectionCore) || want(report.SectionNetwork) || want(report.SectionDisk) || want(report.SectionGPU)
+	if (live || want(report.SectionSummary)) && up { // the summary's problems include interface errors
+		read(ctx, &fe, &input.Latest, func(ctx context.Context) (*hub.SystemStats, error) { return t.latest(ctx, sys.ID, now) })
 	}
 	if want(report.SectionUpdates) && up {
 		read(ctx, &fe, &input.Packages, func(ctx context.Context) (*hub.PackageUpdates, error) {

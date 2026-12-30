@@ -185,6 +185,7 @@ func TestDetailSummary(t *testing.T) {
 		sys      hub.System
 		details  *hub.SystemDetails
 		services []hub.Service
+		latest   *hub.SystemStats
 		want     string
 	}{
 		{
@@ -225,10 +226,15 @@ func TestDetailSummary(t *testing.T) {
 			name: "zero load average omitted", sys: with(func(s *hub.System) { s.Info.LoadAvg = [3]float64{} }),
 			want: `{"agent":"0.21.1","uptime_s":3600,"cpu_pct":12.3,"mem_pct":70,"disk_pct":50,"temp_hottest_c":48.3,"load_per_thread":0,"net_bytes_per_s":2048}`,
 		},
+		{
+			name: "interface errors from the same sample as the sections", sys: up,
+			latest: &hub.SystemStats{Created: ago(20 * time.Second), Stats: hub.Stats{NICErrors: map[string][4]uint64{"eth0": {0, 4, 0, 0}}}},
+			want:   `{"agent":"0.21.1","uptime_s":3600,"cpu_pct":12.3,"mem_pct":70,"disk_pct":50,"temp_hottest_c":48.3,"load_avg":[2,1,1],"load_per_thread":0.25,"net_bytes_per_s":2048,"problems":[{"code":"nic_errors","detail":"eth0 4 errors","section":"network","count":1}]}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			in := DetailInput{FleetInput: FleetInput{Now: now, Services: ok(tt.services)}, System: tt.sys, Details: ok(tt.details)}
+			in := DetailInput{FleetInput: FleetInput{Now: now, Services: ok(tt.services)}, System: tt.sys, Details: ok(tt.details), Latest: ok(tt.latest)}
 			r, err := Detail(in, DetailOptions{})
 			if err != nil {
 				t.Fatal(err)

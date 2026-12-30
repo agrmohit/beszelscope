@@ -168,8 +168,9 @@ func TestSystemDetailReads(t *testing.T) {
 			want: []string{`"unavailable":"system is down`}, absent: []string{"HTTP 503"}, unread: []string{"SystemStats"},
 		},
 		{
-			name: "summary alone reads no stats", fail: "SystemStats", args: map[string]any{"system": "bravo"},
-			want: []string{`"summary"`}, absent: []string{"HTTP 503", `"core"`}, unread: []string{"SystemStats"},
+			name: "summary reads the latest sample for interface errors; a failed read warns", fail: "SystemStats", args: map[string]any{"system": "bravo"},
+			want: []string{`"summary"`, "could not read the latest sample, so related problems may be missing: HTTP 503"}, absent: []string{`"core"`},
+			once: []string{"SystemStats"},
 		},
 		{
 			name: "core alone reads no details", fail: "SystemDetails", args: map[string]any{"system": "bravo", "sections": []any{"core"}},

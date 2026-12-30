@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -251,6 +252,24 @@ func TestFleetProblems(t *testing.T) {
 			},
 		},
 		{
+			name: "interface errors in the latest sample; discards alone are no problem",
+			in: FleetInput{
+				Systems: []hub.System{sys},
+				LatestStats: map[string]Read[*hub.SystemStats]{sys.ID: ok(&hub.SystemStats{Stats: hub.Stats{
+					NICErrors: map[string][4]uint64{"wg0": {0, 0, 9, 9}, "eth1": {0, 1, 0, 0}, "eth0": {2, 1, 0, 5}},
+				}})},
+				Monitors: ok([]hub.Monitor{{System: sys.ID, Target: "a.com", Enabled: true, Loss1h: 5}}),
+			},
+			want: []string{"web: nic_errors(2)@network: eth0 3 errors, eth1 1 errors", "web: monitor_failing(1)@network: a.com 5% loss"},
+		},
+		{
+			name: "no latest sample, or a failed read: no interface problem",
+			in: FleetInput{Systems: []hub.System{sys}, LatestStats: map[string]Read[*hub.SystemStats]{
+				sys.ID: {Err: errors.New("HTTP 503")}, "other": ok(&hub.SystemStats{Stats: hub.Stats{NICErrors: map[string][4]uint64{"eth0": {1, 1, 0, 0}}}}),
+			}},
+			want: nil,
+		},
+		{
 			name: "a stale crashed row is gone, not crashed",
 			in: FleetInput{Systems: []hub.System{sys}, Containers: ok([]hub.Container{
 				{System: sys.ID, Name: "oom", Status: "Exited (137) 5 minutes ago", Updated: now.Add(-4 * time.Minute).UnixMilli()},
@@ -453,6 +472,7 @@ func TestFleetWarnings(t *testing.T) {
 		expires time.Time
 		hub     string
 		systems []hub.System
+		latest  map[string]Read[*hub.SystemStats]
 		want    []string
 	}{
 		{name: "far expiry", expires: now.Add(3650 * 24 * time.Hour), hub: "0.21.1", systems: []hub.System{sys}},
@@ -471,11 +491,16 @@ func TestFleetWarnings(t *testing.T) {
 			want: []string{"web runs agent 0.20.0; hub is 0.21.1"},
 		},
 		{name: "unknown hub version: no skew claim", systems: []hub.System{old}},
+		{
+			name: "latest sample read failed", systems: []hub.System{sys}, latest: map[string]Read[*hub.SystemStats]{sys.ID: {Err: errors.New("HTTP 503")}},
+			want: []string{"could not read the latest sample of web, so related problems may be missing: HTTP 503"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r := Fleet(FleetInput{Now: now, HubVersion: tt.hub, TokenExpiresAt: tt.expires, Systems: tt.systems}, FleetOptions{})
+			in := FleetInput{Now: now, HubVersion: tt.hub, TokenExpiresAt: tt.expires, Systems: tt.systems, LatestStats: tt.latest}
+			r := Fleet(in, FleetOptions{})
 			if !reflect.DeepEqual(r.Warnings, tt.want) {
 				t.Errorf("got %q, want %q", r.Warnings, tt.want)
 			}

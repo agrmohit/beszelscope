@@ -36,6 +36,7 @@ const (
 	CodeSmartFailed        Code = "smart_failed"
 	CodeSmartWarning       Code = "smart_warning"
 	CodePoolDegraded       Code = "pool_degraded"
+	CodeNICErrors          Code = "nic_errors"
 	CodeMonitorFailing     Code = "monitor_failing"
 	CodeCertExpired        Code = "cert_expired"
 	CodeCertExpiring       Code = "cert_expiring"
@@ -53,7 +54,7 @@ func (c Code) section() Section {
 		return SectionContainers
 	case CodeSmartFailed, CodeSmartWarning, CodePoolDegraded:
 		return SectionDisk
-	case CodeMonitorFailing, CodeCertExpired, CodeCertExpiring:
+	case CodeNICErrors, CodeMonitorFailing, CodeCertExpired, CodeCertExpiring:
 		return SectionNetwork
 	case CodeSecurityUpdates:
 		return SectionUpdates
@@ -87,6 +88,10 @@ type FleetInput struct {
 	// Beszel 0.22.0). Zero means none in Beszel's 30-day retention; a
 	// missing entry or failed read means unknown, and systems.updated stands in.
 	LastSeen map[string]Read[time.Time]
+	// LatestStats is each up system's newest stats sample from the last
+	// few minutes, by ID; nil Val when there is none. Interface errors live
+	// only there.
+	LatestStats map[string]Read[*hub.SystemStats]
 }
 
 // FleetOptions narrows the result.
@@ -186,6 +191,7 @@ func Fleet(in FleetInput, o FleetOptions) FleetResult {
 	failed = readFailed(failed, "network monitors", problemsMissing, in.Monitors.Err)
 	for _, s := range in.Systems {
 		failed = readFailed(failed, "container history of "+s.Name, problemsMissing, in.RecentContainers[s.ID].Err)
+		failed = readFailed(failed, "the latest sample of "+s.Name, problemsMissing, in.LatestStats[s.ID].Err)
 		failed = lastSeenFailed(failed, in, s)
 	}
 	slices.Sort(failed)
@@ -345,6 +351,14 @@ func structural(in FleetInput, s hub.System) []Problem {
 			add(code, pl.Name+" "+pl.Health)
 		}
 	}
+	if r := in.LatestStats[s.ID]; r.Err == nil && r.Val != nil {
+		nie := r.Val.Stats.NICErrors
+		for _, name := range slices.Sorted(maps.Keys(nie)) {
+			if n := nicErrors(nie[name]); n > 0 {
+				add(CodeNICErrors, fmt.Sprintf("%s %d errors", name, n))
+			}
+		}
+	}
 	for _, m := range in.Monitors.Val {
 		if m.System != s.ID {
 			continue
@@ -364,7 +378,7 @@ func structural(in FleetInput, s hub.System) []Problem {
 	var p []Problem
 	for _, code := range []Code{
 		CodeServiceFailed, CodeContainerUnhealthy, CodeContainerCrashed, CodeContainerGone, CodeSmartFailed, CodeSmartWarning,
-		CodePoolDegraded, CodeMonitorFailing, CodeCertExpired, CodeCertExpiring,
+		CodePoolDegraded, CodeNICErrors, CodeMonitorFailing, CodeCertExpired, CodeCertExpiring,
 	} {
 		if n := len(items[code]); n > 0 {
 			p = append(p, problem(code, list(items[code]), n))
@@ -375,6 +389,11 @@ func structural(in FleetInput, s hub.System) []Problem {
 	}
 	return p
 }
+
+// nicErrors counts an interface's send and receive errors in one sample.
+// Discards are left out: they count harmless drops too, such as packets
+// for an unknown protocol.
+func nicErrors(counts [4]uint64) uint64 { return counts[0] + counts[1] }
 
 // smartProblem is the problem code for a drive's SMART state, or "".
 func smartProblem(d hub.SmartDevice) Code {

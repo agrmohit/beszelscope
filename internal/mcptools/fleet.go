@@ -15,7 +15,7 @@ const fleetDescription = "Health of every server monitored by the Beszel hub, on
 	"Each row has status, Beszel tags, CPU %, memory %, the fullest disk %, the hottest temperature sensor, load per CPU thread, " +
 	"network bytes per second, uptime, agent version and how old the data is. " +
 	"It also lists problems: down, paused or pending servers, stale data, failed systemd units, " +
-	"unhealthy, crashed or vanished containers, SMART and storage-pool faults, packet loss on network monitors, " +
+	"unhealthy, crashed or vanished containers, SMART and storage-pool faults, packet errors on a network interface, packet loss on network monitors, " +
 	"expiring certificates and pending security updates. Each problem names the system_detail section that explains it. " +
 	`Use it for questions about the whole fleet, like "how are my servers" or "is anything wrong"; ` +
 	"for one named server, call system_detail directly. " +
@@ -55,6 +55,7 @@ func (t *tools) fleet(ctx context.Context, req *mcp.CallToolRequest, in fleetIn)
 	input := report.FleetInput{
 		Now: now, HubVersion: t.d.HubVersion, TokenExpiresAt: t.d.TokenExpiresAt, Systems: picked,
 		RecentContainers: map[string]report.Read[[]hub.ContainerStats]{}, LastSeen: map[string]report.Read[time.Time]{},
+		LatestStats: map[string]report.Read[*hub.SystemStats]{},
 	}
 	var fe fetcher
 	read(ctx, &fe, &input.Services, t.d.Hub.Services)
@@ -70,6 +71,7 @@ func (t *tools) fleet(ctx context.Context, req *mcp.CallToolRequest, in fleetIn)
 		readKey(ctx, &fe, input.RecentContainers, s.ID, func(ctx context.Context) ([]hub.ContainerStats, error) {
 			return t.d.Hub.ContainerStats(ctx, s.ID, hub.Stat10m, now.Add(-time.Hour))
 		})
+		readKey(ctx, &fe, input.LatestStats, s.ID, func(ctx context.Context) (*hub.SystemStats, error) { return t.latest(ctx, s.ID, now) })
 	}
 	fe.wait()
 	return nil, report.Fleet(input, report.FleetOptions{ProblemsOnly: in.ProblemsOnly}), nil
