@@ -167,30 +167,45 @@ Beszel keeps each stats type exactly as long as the window that reads it
 (1m for 1h, 10m for 12h, 20m for 24h, 120m for 7d, 480m for 30d), so a
 window whose start is older than its own span is read from the next
 coarser type that still holds the start. A start older than 30 days is
-cut to 30 days ago. Note says which happened.
+cut to 30 days ago. A span shorter than its bucket is widened to one
+bucket, so the window holds a row. Note says which happened.
 */
 func PastWindow(w Window, end, now time.Time) (Window, error) {
-	if end.IsZero() || !end.Before(now) {
+	if end.IsZero() {
+		return w, nil
+	}
+	if !end.Before(now) {
+		w.Note = "until is in the future, so this window ends now"
 		return w, nil
 	}
 	if now.Sub(end) >= retention {
-		return Window{}, fmt.Errorf("this window ends %s ago, but Beszel keeps 30 days of history", short(now.Sub(end)))
+		return Window{}, fmt.Errorf("this window ends %s ago, but Beszel keeps 30 days of history; end it less than 30d ago", short(now.Sub(end)))
 	}
 	out := w
 	out.End = end
-	start := now.Sub(end) + w.Span // age of the window's start; never below w.Span
-	for _, x := range Windows {    // shortest first, so the finest type that holds the start
-		if x.Span >= start {
-			out.Type, out.Bucket = x.Type, x.Bucket
-			if x.Name != w.Name {
-				out.Note = fmt.Sprintf("Beszel keeps %s data for %s, so this past window uses %s buckets", w.Type, w.Name, x.Type)
-			}
-			return out, nil
-		}
+	startAge := now.Sub(end) + w.Span
+	i := slices.IndexFunc(Windows, func(x Window) bool { return x.Span >= startAge }) // the finest type that holds the start
+	cut := i < 0
+	if cut {
+		i = len(Windows) - 1
+		out.Span = retention - now.Sub(end)
 	}
-	last := Windows[len(Windows)-1]
-	out.Type, out.Bucket, out.Span = last.Type, last.Bucket, retention-now.Sub(end)
-	out.Note = "Beszel keeps 30 days of history, so this window starts 30d ago"
+	out.Type, out.Bucket = Windows[i].Type, Windows[i].Bucket
+	widen := out.Span < out.Bucket
+	if widen {
+		out.Span = out.Bucket
+	}
+	covers := fmt.Sprintf("covers the %s before its end", short(out.Span))
+	switch {
+	case cut && widen:
+		out.Note = "Beszel keeps 30 days of history, so this window " + covers
+	case cut:
+		out.Note = "Beszel keeps 30 days of history, so this window starts 30d ago"
+	case widen:
+		out.Note = fmt.Sprintf("Beszel keeps %s data for %s, so this past window uses %s buckets and %s", w.Type, w.Name, out.Type, covers)
+	case out.Type != w.Type:
+		out.Note = fmt.Sprintf("Beszel keeps %s data for %s, so this past window uses %s buckets", w.Type, w.Name, out.Type)
+	}
 	return out, nil
 }
 
