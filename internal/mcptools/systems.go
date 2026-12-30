@@ -1,10 +1,12 @@
 package mcptools
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -75,7 +77,8 @@ const maxTags = 20
 
 // pickSystems resolves refs (every system when there are none), then keeps
 // those carrying any of tags. Tags are checked against every system, so an
-// unknown tag's error lists all of them.
+// unknown tag's error lists all of them. Named servers that carry none of
+// the tags are an error listing their tags, not an empty answer.
 func pickSystems(req *mcp.CallToolRequest, systems []hub.System, refs, tags []string) ([]hub.System, *mcp.CallToolResult, error) {
 	picked, ask, err := resolveAll(req, systems, refs)
 	if ask != nil || err != nil || len(tags) == 0 {
@@ -85,11 +88,16 @@ func pickSystems(req *mcp.CallToolRequest, systems []hub.System, refs, tags []st
 	if err != nil {
 		return nil, nil, err
 	}
-	out := []hub.System{} // a new slice: picked may be the caller's
+	var out []hub.System // a new slice: picked may be the caller's
+	var theirs []string
 	for _, s := range picked {
 		if slices.ContainsFunc(tagged, func(x hub.System) bool { return x.ID == s.ID }) {
 			out = append(out, s)
 		}
+		theirs = append(theirs, s.Name+": "+cmp.Or(strings.Join(s.Tags, ", "), "none"))
+	}
+	if len(out) == 0 {
+		return nil, nil, fmt.Errorf("no server matches both systems and tags; the named servers' tags: %s", strings.Join(theirs, "; "))
 	}
 	return out, nil, nil
 }

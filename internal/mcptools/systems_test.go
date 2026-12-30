@@ -29,7 +29,7 @@ func TestPickSystems(t *testing.T) {
 		{name: "tags only", tags: []string{"prod"}, want: "web db"},
 		{name: "names only", refs: []string{"nas", "web"}, want: "nas web"},
 		{name: "names and tags must both match, name order kept", refs: []string{"db", "nas", "web"}, tags: []string{"PROD"}, want: "db web"},
-		{name: "names and tags matching nothing", refs: []string{"nas"}, tags: []string{"data"}, want: ""},
+		{name: "names and tags matching nothing", refs: []string{"nas", "old"}, tags: []string{"data"}, want: "error: no server matches both systems and tags; the named servers' tags: nas: home; old: none"},
 		{name: "unknown tag lists every tag, not just the named systems'", refs: []string{"nas"}, tags: []string{"x"}, want: `error: no system has tag "x"; known tags: data, home, prod`},
 		{name: "unknown name before tags are checked", refs: []string{"mail"}, tags: []string{"x"}, want: `error: no system "mail"; known: db, nas, old, web`},
 	}

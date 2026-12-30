@@ -385,7 +385,6 @@ func TestToolsSelectByTags(t *testing.T) {
 		{name: "fleet: one tag, ignoring case", tool: "fleet_status", args: map[string]any{"tags": []any{"prod"}}, want: "bravo"},
 		{name: "fleet: any tag", tool: "fleet_status", args: map[string]any{"tags": []any{"vps", "home"}}, want: "alpha bravo"},
 		{name: "fleet: systems and tags both narrow", tool: "fleet_status", args: map[string]any{"systems": []any{"charlie", "bravo"}, "tags": []any{"vps"}}, want: "bravo"},
-		{name: "fleet: nothing matches both", tool: "fleet_status", args: map[string]any{"systems": []any{"charlie"}, "tags": []any{"vps"}}, want: ""},
 		{name: "history: tags instead of systems", tool: "metric_history", args: map[string]any{"tags": []any{"VPS"}, "metrics": cpu}, want: "bravo"},
 		{name: "history: systems and tags", tool: "metric_history", args: map[string]any{"systems": []any{"alpha", "bravo"}, "tags": []any{"prod"}, "metrics": cpu}, want: "bravo"},
 	}
@@ -443,7 +442,8 @@ func TestFleetStatusErrors(t *testing.T) {
 		{name: "too many systems", args: map[string]any{"systems": manyNames(21)}, wantErr: "systems"},
 		{name: "duplicate systems", args: map[string]any{"systems": []any{"alpha", "alpha"}}, wantErr: "systems"},
 		{name: "unknown tag lists the known ones", args: map[string]any{"tags": []any{"db"}}, wantErr: `no system has tag "db"; known tags: home, laptop, Prod, vps`},
-		{name: "empty tag", args: map[string]any{"tags": []any{""}}, wantErr: "empty tag"},
+		{name: "empty tag lists the known ones", args: map[string]any{"tags": []any{""}}, wantErr: `no system has tag ""; known tags: home, laptop, Prod, vps`},
+		{name: "systems and tags match nothing", args: map[string]any{"systems": []any{"charlie"}, "tags": []any{"vps"}}, wantErr: "no server matches both systems and tags; the named servers' tags: charlie: none"},
 		{name: "too many tags", args: map[string]any{"tags": manyNames(21)}, wantErr: "tags"},
 		{name: "unknown argument", args: map[string]any{"verbose": true}, wantErr: "verbose"},
 		{name: "wrong type", args: map[string]any{"problems_only": "yes"}, wantErr: "problems_only"},
