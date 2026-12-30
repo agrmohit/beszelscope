@@ -244,7 +244,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 | --- | --- |
 | `fleet_status` | One line per system: status, tags, CPU, memory, fullest disk, temperature, load and uptime. Systems can be picked by name or tag. It flags problems such as a system down, failed services, unhealthy, crashed or vanished containers, failing drives, degraded storage pools, network interface errors, packet loss, expiring certificates and pending security updates. |
 | `system_detail` | Everything about one system, in the same sections as Beszel's own pages: summary, core (CPU, memory, sensors), network, disk, GPU, containers, services, updates and Proxmox guests. Long container, service and guest lists can be filtered, sorted and capped. |
-| `metric_history` | Trends for up to five systems, by name or tag, over the last hour, 12 hours, day, week or 30 days: average, low, high, latest value and how much of the period has data. |
+| `metric_history` | Trends for up to five systems, by name or tag, over the last hour, 12 hours, day, week or 30 days, or such a period ending in the past: average, low, high and when it happened, latest value and how much of the period has data. It can also rank a system's containers or Proxmox guests to find which one caused a spike. |
 
 ## Limits
 
@@ -264,7 +264,7 @@ beszelscope gives the assistant three tools. Every answer carries one `as_of` ti
 
 ## Beszel version
 
-beszelscope was built and tested against **Beszel 0.21.1**. A newer hub usually works, but anything Beszel added after it will not appear until beszelscope supports it.
+beszelscope was built and tested against **Beszel 0.22.0**. A newer hub usually works, but anything Beszel added after it will not appear until beszelscope supports it. With an older hub, what 0.22.0 added (tags, stopped containers, Proxmox guests and the newer stats) is simply absent.
 
 ## Development
 
