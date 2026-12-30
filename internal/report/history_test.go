@@ -23,9 +23,12 @@ func TestParseMetrics(t *testing.T) {
 		{name: "containers alone", in: []string{"container:db"}, sources: []Source{SourceContainers}},
 		{name: "target with a colon", in: []string{"monitor:https://a.example.com:8443/"}, sources: []Source{SourceMonitors}},
 		{name: "six is the cap", in: []string{"cpu", "mem", "swap", "load", "disk", "net"}, sources: []Source{SourceStats}},
+		{name: "Beszel 0.22.0 kinds read stats", in: []string{"inodes", "inodes:/mnt", "tcp", "swap_io", "net_errors", "net_errors:eth0"}, sources: []Source{SourceStats}},
+		{name: "tcp takes no target", in: []string{"tcp:eth0"}, wantErr: `metric "tcp:eth0" takes no target`},
+		{name: "swap_io takes no target", in: []string{"swap_io:x"}, wantErr: `metric "swap_io:x" takes no target`},
 		{name: "none", in: nil, wantErr: "want 1-6 metrics, got 0"},
 		{name: "seven", in: []string{"cpu", "mem", "swap", "load", "disk", "net", "gpu"}, wantErr: "want 1-6 metrics, got 7"},
-		{name: "unknown kind", in: []string{"cpu_temp"}, wantErr: `unknown metric "cpu_temp"; kinds are cpu, cpu_iowait, mem, swap, disk, disk_io, net, load, temp, gpu, container, monitor`},
+		{name: "unknown kind", in: []string{"cpu_temp"}, wantErr: `unknown metric "cpu_temp"; kinds are cpu, cpu_iowait, mem, swap, swap_io, disk, inodes, disk_io, net, net_errors, tcp, load, temp, gpu, container, monitor`},
 		{name: "container needs a target", in: []string{"container"}, wantErr: `metric "container" needs a target, e.g. container:<name>`},
 		{name: "monitor needs a target", in: []string{"monitor:"}, wantErr: `metric "monitor:" needs a target, e.g. monitor:<name>`},
 		{name: "cpu takes no target", in: []string{"cpu:0"}, wantErr: `metric "cpu:0" takes no target`},
@@ -100,6 +103,24 @@ func series(t *testing.T, r HistoryResult) string {
 }
 
 // statRows are three 7d buckets: two rollups with maxima, then one without.
+// newKindRows has Beszel 0.22.0's stats in two rows and an older agent's
+// row last.
+func newKindRows() []hub.SystemStats {
+	return []hub.SystemStats{
+		{Created: ago(5 * time.Hour), Stats: hub.Stats{
+			InodesTotal: 1000, InodesUsed: 100, ExtraFs: map[string]hub.FsStats{"/mnt": {InodesTotal: 50, InodesUsed: 25}},
+			TCP: [3]uint32{10, 20, 40}, SwapIO: &[2]uint64{100, 200},
+			NICErrors: map[string][4]uint64{"eth0": {6, 6, 120, 0}, "wg0": {}},
+		}},
+		{Created: ago(3 * time.Hour), Stats: hub.Stats{
+			InodesTotal: 1000, InodesUsed: 300, ExtraFs: map[string]hub.FsStats{"/mnt": {}},
+			TCP:       [3]uint32{30, 40, 80},
+			NICErrors: map[string][4]uint64{"eth0": {}, "wg0": {0, 24, 0, 0}},
+		}},
+		{Created: ago(time.Hour), Stats: hub.Stats{CPU: 5}},
+	}
+}
+
 func statRows() []hub.SystemStats {
 	rows := []hub.SystemStats{
 		{Created: ago(5 * time.Hour), Stats: hub.Stats{
@@ -167,6 +188,35 @@ func TestHistoryStats(t *testing.T) {
 				`{"metric":"gpu:1","unit":"pct","avg":25,"min_bucket_avg":20,"max_bucket_avg":30,"high_ago_s":18000,"last":20,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
 				`{"metric":"cpu_iowait","unit":"pct","avg":10,"min_bucket_avg":5,"max_bucket_avg":15,"high_ago_s":10800,"last":15,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
 		},
+		{
+			// 7d buckets are 120 minutes, so a bucket's error count / 120 is per minute.
+			name:    "Beszel 0.22.0 kinds: inodes, tcp, swap I/O, interface errors per minute with the window's count",
+			metrics: []string{"inodes", "inodes:/mnt", "tcp", "swap_io", "net_errors", "net_errors:eth0"}, rows: newKindRows(),
+			want: `{"metric":"inodes","unit":"pct","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"inodes:/mnt","unit":"pct","avg":50,"min_bucket_avg":50,"max_bucket_avg":50,"high_ago_s":18000,"last":50,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"tcp","part":"established","unit":"sockets","avg":20,"min_bucket_avg":10,"max_bucket_avg":30,"high_ago_s":10800,"last":30,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"tcp","part":"time_wait","unit":"sockets","avg":30,"min_bucket_avg":20,"max_bucket_avg":40,"high_ago_s":10800,"last":40,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"tcp","part":"total","unit":"sockets","avg":60,"min_bucket_avg":40,"max_bucket_avg":80,"high_ago_s":10800,"last":80,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"swap_io","part":"in","unit":"bytes_per_s","avg":100,"min_bucket_avg":100,"max_bucket_avg":100,"high_ago_s":18000,"last":100,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"swap_io","part":"out","unit":"bytes_per_s","avg":200,"min_bucket_avg":200,"max_bucket_avg":200,"high_ago_s":18000,"last":200,"last_ago_s":18000,"buckets":1,"expected_buckets":84,"coverage_pct":1}` + "\n" +
+				`{"metric":"net_errors","part":"errors","unit":"per_min","avg":0.15,"min_bucket_avg":0.1,"max_bucket_avg":0.2,"high_ago_s":10800,"last":0.2,"last_ago_s":10800,"count":36,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"net_errors","part":"discards","unit":"per_min","avg":0.5,"min_bucket_avg":0,"max_bucket_avg":1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":120,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"net_errors:eth0","part":"errors","unit":"per_min","avg":0.05,"min_bucket_avg":0,"max_bucket_avg":0.1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":12,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"net_errors:eth0","part":"discards","unit":"per_min","avg":0.5,"min_bucket_avg":0,"max_bucket_avg":1,"high_ago_s":18000,"last":0,"last_ago_s":10800,"count":120,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "Beszel 0.22.0 kinds on an older agent: a note says why each is empty", metrics: []string{"inodes", "tcp", "swap_io", "net_errors"},
+			rows: newKindRows()[2:],
+			want: `{"metric":"inodes","unit":"pct","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no inode counts in this window; agents before 0.22.0 send none, and ZFS has no fixed count"}` + "\n" +
+				`{"metric":"tcp","part":"established","unit":"sockets","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no TCP counts in this window; only Linux agents 0.22.0+ count sockets"}` + "\n" +
+				`{"metric":"tcp","part":"time_wait","unit":"sockets","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no TCP counts in this window; only Linux agents 0.22.0+ count sockets"}` + "\n" +
+				`{"metric":"tcp","part":"total","unit":"sockets","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no TCP counts in this window; only Linux agents 0.22.0+ count sockets"}` + "\n" +
+				`{"metric":"swap_io","part":"in","unit":"bytes_per_s","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no swap I/O in this window; only Linux agents 0.22.0+ report it"}` + "\n" +
+				`{"metric":"swap_io","part":"out","unit":"bytes_per_s","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no swap I/O in this window; only Linux agents 0.22.0+ report it"}` + "\n" +
+				`{"metric":"net_errors","part":"errors","unit":"per_min","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no interface error counts in this window; agents before 0.22.0 send none"}` + "\n" +
+				`{"metric":"net_errors","part":"discards","unit":"per_min","buckets":0,"expected_buckets":84,"coverage_pct":0,"note":"no interface error counts in this window; agents before 0.22.0 send none"}`,
+		},
+		{name: "unknown interface for errors lists the valid ones", metrics: []string{"net_errors:eth9"}, rows: newKindRows(), wantErr: `web has no interface "eth9" in this window; valid: eth0, wg0`},
 		{
 			name: "hottest sensor below zero is the warmest one, not 0", metrics: []string{"temp"},
 			rows: []hub.SystemStats{
@@ -259,6 +309,18 @@ func TestHistoryContainers(t *testing.T) {
 			name: "missing from a bucket: note on both lines", metric: "container:db", rows: rows,
 			want: `{"metric":"container:db","part":"cpu","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":18000,"last":2,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"the container was missing from some buckets; Beszel counts its missing minutes as 0, so buckets around a start or stop read low"}` + "\n" +
 				`{"metric":"container:db","part":"mem","unit":"bytes","avg":78643200,"min_bucket_avg":52428800,"max_bucket_avg":104857600,"high_ago_s":18000,"last":52428800,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"the container was missing from some buckets; Beszel counts its missing minutes as 0, so buckets around a start or stop read low"}`,
+		},
+		{
+			name: "disk I/O read and write after cpu and mem when the agent reports it", metric: "container:web",
+			rows: []hub.ContainerStats{
+				{Created: ago(5 * time.Hour), Stats: []hub.ContainerStat{{Name: "web", CPU: 1, MemMiB: 10, DiskIO: &[2]uint64{100, 200}}}},
+				{Created: ago(3 * time.Hour), Stats: []hub.ContainerStat{{Name: "web", CPU: 3, MemMiB: 30}}}, // an older agent: no reading, not zero
+				{Created: ago(time.Hour), Stats: []hub.ContainerStat{{Name: "web", CPU: 2, MemMiB: 20, DiskIO: &[2]uint64{300, 0}}}},
+			},
+			want: `{"metric":"container:web","part":"cpu","unit":"pct","avg":2,"min_bucket_avg":1,"max_bucket_avg":3,"high_ago_s":10800,"last":2,"last_ago_s":3600,"buckets":3,"expected_buckets":84,"coverage_pct":4}` + "\n" +
+				`{"metric":"container:web","part":"mem","unit":"bytes","avg":20971520,"min_bucket_avg":10485760,"max_bucket_avg":31457280,"high_ago_s":10800,"last":20971520,"last_ago_s":3600,"buckets":3,"expected_buckets":84,"coverage_pct":4}` + "\n" +
+				`{"metric":"container:web","part":"read","unit":"bytes_per_s","avg":200,"min_bucket_avg":100,"max_bucket_avg":300,"high_ago_s":3600,"last":300,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"container:web","part":"write","unit":"bytes_per_s","avg":100,"min_bucket_avg":0,"max_bucket_avg":200,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
 		},
 		{name: "unknown container lists the valid ones", metric: "container:redis", rows: rows, wantErr: `web has no container "redis" in this window; valid: db, web`},
 		{

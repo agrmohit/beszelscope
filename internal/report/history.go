@@ -52,9 +52,13 @@ const (
 	MetricIOWait    MetricKind = "cpu_iowait"
 	MetricMem       MetricKind = "mem"
 	MetricSwap      MetricKind = "swap"
+	MetricSwapIO    MetricKind = "swap_io" // Beszel 0.22.0+, Linux
 	MetricDisk      MetricKind = "disk"
+	MetricInodes    MetricKind = "inodes" // Beszel 0.22.0+
 	MetricDiskIO    MetricKind = "disk_io"
 	MetricNet       MetricKind = "net"
+	MetricNetErrors MetricKind = "net_errors" // Beszel 0.22.0+
+	MetricTCP       MetricKind = "tcp"        // Beszel 0.22.0+, Linux
 	MetricLoad      MetricKind = "load"
 	MetricTemp      MetricKind = "temp"
 	MetricGPU       MetricKind = "gpu"
@@ -64,8 +68,8 @@ const (
 
 // metricKinds lists every kind, in the order errors name them.
 var metricKinds = []MetricKind{
-	MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricDisk, MetricDiskIO,
-	MetricNet, MetricLoad, MetricTemp, MetricGPU, MetricContainer, MetricMonitor,
+	MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDisk, MetricInodes, MetricDiskIO,
+	MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU, MetricContainer, MetricMonitor,
 }
 
 // Metric is one requested metric: a kind and an optional target.
@@ -92,7 +96,8 @@ func (k MetricKind) source() Source {
 		return SourceContainers
 	case MetricMonitor:
 		return SourceMonitors
-	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricDisk, MetricDiskIO, MetricNet, MetricLoad, MetricTemp, MetricGPU:
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDisk, MetricInodes, MetricDiskIO,
+		MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU:
 		return SourceStats
 	}
 	panic("source: unhandled metric kind " + string(k)) // ParseMetrics admits only known kinds
@@ -117,8 +122,8 @@ func ParseMetrics(raw []string) ([]Metric, []Source, error) {
 			if target == "" {
 				return nil, nil, fmt.Errorf("metric %q needs a target, e.g. %s:<name>", r, kind)
 			}
-		case MetricDisk, MetricNet, MetricTemp, MetricGPU:
-		case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricDiskIO, MetricLoad:
+		case MetricDisk, MetricInodes, MetricNet, MetricNetErrors, MetricTemp, MetricGPU:
+		case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad:
 			if target != "" {
 				return nil, nil, fmt.Errorf("metric %q takes no target", r)
 			}
@@ -199,6 +204,7 @@ type SeriesItem struct {
 	Last            *float64     `json:"last,omitempty"`
 	LastAgoS        *int64       `json:"last_ago_s,omitempty"`
 	LossPct         *float64     `json:"loss_pct,omitempty"` // monitors only
+	Count           *float64     `json:"count,omitempty"`    // net_errors: events in the window, beside the per-minute values
 	Buckets         int          `json:"buckets"`
 	ExpectedBuckets int          `json:"expected_buckets"`
 	CoveragePct     float64      `json:"coverage_pct"`
@@ -223,6 +229,7 @@ type line struct {
 	avg        *float64 // overrides the mean of samples (monitor latency is weighted)
 	total      int64    // monitor probes, for loss
 	success    int64
+	count      *float64 // events in the window, for net_errors
 }
 
 // History builds the metric_history result.
@@ -274,8 +281,14 @@ func skeleton(m Metric) []line {
 	switch m.Kind {
 	case MetricCPU, MetricMem:
 		return []line{{unit: "pct", peaks: true}}
-	case MetricIOWait, MetricSwap, MetricDisk, MetricGPU:
+	case MetricIOWait, MetricSwap, MetricDisk, MetricInodes, MetricGPU:
 		return []line{{unit: "pct"}}
+	case MetricSwapIO:
+		return []line{{part: "in", unit: "bytes_per_s"}, {part: "out", unit: "bytes_per_s"}}
+	case MetricTCP:
+		return []line{{part: "established", unit: "sockets"}, {part: "time_wait", unit: "sockets"}, {part: "total", unit: "sockets"}}
+	case MetricNetErrors:
+		return []line{{part: "errors", unit: "per_min"}, {part: "discards", unit: "per_min"}}
 	case MetricDiskIO:
 		return []line{{part: "read", unit: "bytes_per_s", peaks: true}, {part: "write", unit: "bytes_per_s", peaks: true}}
 	case MetricNet:
@@ -315,7 +328,7 @@ func readLines(in HistoryInput, sh SystemHistory, m Metric) (lines []line, note 
 		if err := sh.Stats.Err; err != nil {
 			return failed(err)
 		}
-		return statsLines(sh.Stats.Val, sh.System, m, lines)
+		return statsLines(sh.Stats.Val, sh.System, m, lines, in.Window.Bucket)
 	}
 	panic("readLines: unhandled source") // source covers every kind
 }
@@ -337,42 +350,37 @@ func targetCheck(s hub.System, m Metric, what string, rows int, valid map[string
 // that take none.
 func targetNoun(k MetricKind) string {
 	switch k {
-	case MetricDisk:
+	case MetricDisk, MetricInodes:
 		return "filesystem"
-	case MetricNet:
+	case MetricNet, MetricNetErrors:
 		return "interface"
 	case MetricTemp:
 		return "temperature sensor"
 	case MetricGPU:
 		return "GPU"
-	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricDiskIO, MetricLoad, MetricContainer, MetricMonitor:
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricMonitor:
 	}
 	return ""
 }
 
-func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line) ([]line, string, error) {
+// emptyNotes explain a stats series with rows but no samples.
+var emptyNotes = map[MetricKind]string{
+	MetricSwap:      "no swap on this server",
+	MetricInodes:    "no inode counts in this window; agents before 0.22.0 send none, and ZFS has no fixed count",
+	MetricTCP:       "no TCP counts in this window; only Linux agents 0.22.0+ count sockets",
+	MetricSwapIO:    "no swap I/O in this window; only Linux agents 0.22.0+ report it",
+	MetricNetErrors: "no interface error counts in this window; agents before 0.22.0 send none",
+}
+
+// statsLines fills a stats metric's lines. span is the window's bucket
+// length: Beszel sums interface error counts over it, so dividing gives a
+// per-minute rate that compares across windows.
+func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line, span time.Duration) ([]line, string, error) {
 	what := targetNoun(m.Kind)
 	valid := map[string]bool{}
 	for _, r := range rows {
-		x := r.Stats
-		switch m.Kind {
-		case MetricDisk:
-			for k := range x.ExtraFs {
-				valid[k] = true
-			}
-		case MetricNet:
-			for k := range x.Interfaces {
-				valid[k] = true
-			}
-		case MetricTemp:
-			for k := range x.Temps {
-				valid[k] = true
-			}
-		case MetricGPU:
-			for k := range x.GPU {
-				valid[k] = true
-			}
-		case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricDiskIO, MetricLoad, MetricContainer, MetricMonitor: // no named targets
+		for _, k := range targetNames(r.Stats, m.Kind) {
+			valid[k] = true
 		}
 	}
 	if note, err := targetCheck(s, m, what, len(rows), valid); note != "" || err != nil {
@@ -388,10 +396,44 @@ func statsLines(rows []hub.SystemStats, s hub.System, m Metric, lines []line) ([
 			}
 		}
 	}
-	if m.Kind == MetricSwap && len(rows) > 0 && len(lines[0].samples) == 0 {
-		return lines, "no swap on this server", nil
+	if note := emptyNotes[m.Kind]; note != "" && len(rows) > 0 && len(lines[0].samples) == 0 {
+		return lines, note, nil
+	}
+	if m.Kind == MetricNetErrors {
+		for i := range lines {
+			perMinute(&lines[i], span)
+		}
 	}
 	return lines, "", nil
+}
+
+// targetNames are the names a metric of kind k can target in one row.
+func targetNames(x hub.Stats, k MetricKind) []string {
+	switch k {
+	case MetricDisk, MetricInodes:
+		return slices.Collect(maps.Keys(x.ExtraFs))
+	case MetricNet:
+		return slices.Collect(maps.Keys(x.Interfaces))
+	case MetricNetErrors:
+		return slices.Collect(maps.Keys(x.NICErrors))
+	case MetricTemp:
+		return slices.Collect(maps.Keys(x.Temps))
+	case MetricGPU:
+		return slices.Collect(maps.Keys(x.GPU))
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricMonitor: // no named targets
+	}
+	return nil
+}
+
+// perMinute turns a line of event counts per bucket into events per minute,
+// keeping their sum as the window's count.
+func perMinute(l *line, span time.Duration) {
+	count := 0.0
+	for j := range l.samples {
+		count += l.samples[j].v
+		l.samples[j].v /= span.Minutes()
+	}
+	l.count = &count
 }
 
 // statValue reads part i of metric m from one stats row. hi is the row's
@@ -420,6 +462,25 @@ func statValue(x hub.Stats, m Metric, i int) (v, hi float64, ok bool) {
 		if fs, found := x.ExtraFs[m.Target]; found && fs.TotalGB > 0 {
 			return fs.UsedGB / fs.TotalGB * 100, 0, true
 		}
+	case MetricSwapIO:
+		if x.SwapIO != nil {
+			return float64(x.SwapIO[i]), 0, true
+		}
+	case MetricInodes:
+		total, used := x.InodesTotal, x.InodesUsed
+		if m.Target != "" {
+			fs := x.ExtraFs[m.Target]
+			total, used = fs.InodesTotal, fs.InodesUsed
+		}
+		if total > 0 {
+			return used / total * 100, 0, true
+		}
+	case MetricTCP:
+		if x.TCP != [3]uint32{} {
+			return float64(x.TCP[i]), 0, true
+		}
+	case MetricNetErrors:
+		return nicCount(x.NICErrors, m.Target, i)
 	case MetricDiskIO:
 		return float64(x.DiskIO[i]), float64(max(x.MaxDiskIO[i], x.DiskIO[i])), true
 	case MetricNet:
@@ -460,6 +521,21 @@ func statValue(x hub.Stats, m Metric, i int) (v, hi float64, ok bool) {
 	return 0, 0, false
 }
 
+// nicCount is one row's interface errors (part 0, sent + received) or
+// discards (part 1), for one interface or summed over all. A row without
+// counts (an agent before 0.22.0) has no sample.
+func nicCount(nie map[string][4]uint64, target string, part int) (v, hi float64, ok bool) {
+	if nie == nil {
+		return 0, 0, false
+	}
+	for name, c := range nie {
+		if target == "" || name == target {
+			v += float64(c[2*part] + c[2*part+1])
+		}
+	}
+	return v, 0, true
+}
+
 func containerLines(rows []hub.ContainerStats, s hub.System, m Metric, lines []line) ([]line, string, error) {
 	valid := map[string]bool{}
 	for _, r := range rows {
@@ -478,6 +554,13 @@ func containerLines(rows []hub.ContainerStats, s hub.System, m Metric, lines []l
 		c := r.Stats[i]
 		lines[0].samples = append(lines[0].samples, bucket{at: r.Created.Time, v: c.CPU})
 		lines[1].samples = append(lines[1].samples, bucket{at: r.Created.Time, v: c.MemMiB * mib})
+		if c.DiskIO != nil { // Beszel 0.22.0+: read and write follow cpu and mem
+			if len(lines) == 2 {
+				lines = append(lines, line{part: "read", unit: "bytes_per_s"}, line{part: "write", unit: "bytes_per_s"})
+			}
+			lines[2].samples = append(lines[2].samples, bucket{at: r.Created.Time, v: float64(c.DiskIO[0])})
+			lines[3].samples = append(lines[3].samples, bucket{at: r.Created.Time, v: float64(c.DiskIO[1])})
+		}
 	}
 	if n := len(lines[0].samples); n > 0 && n < len(rows) {
 		return lines, "the container was missing from some buckets; Beszel counts its missing minutes as 0, so buckets around a start or stop read low", nil
@@ -535,6 +618,9 @@ func summarise(in HistoryInput, l line) SeriesItem {
 	item.CoveragePct = roundTo(min(100, float64(rows)/float64(item.ExpectedBuckets)*100), 0)
 	if l.total > 0 {
 		item.LossPct = round((1-float64(l.success)/float64(l.total))*100, 2)
+	}
+	if l.count != nil {
+		item.Count = round(*l.count, 0)
 	}
 	if len(l.samples) == 0 {
 		if rows == 0 {

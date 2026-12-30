@@ -338,6 +338,9 @@ type ContainerStat struct {
 	Bandwidth [2]uint64 `json:"b"`  // sent, received bytes/s
 	SentMB    float64   `json:"ns"` // agents before 0.18.3
 	RecvMB    float64   `json:"nr"`
+	// DiskIO is read, write bytes/s; Beszel 0.22.0+, nil where the agent
+	// cannot read it. Rollups average it over the rows that have it.
+	DiskIO *[2]uint64 `json:"d"`
 }
 
 // ContainerStats is one container_stats record.
