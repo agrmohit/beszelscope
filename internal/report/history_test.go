@@ -437,6 +437,12 @@ func TestHistoryGuests(t *testing.T) {
 		{Created: ago(3 * time.Hour), Stats: []hub.GuestStat{{VMID: 100, Name: "web", CPU: 4, MemMB: 2048, Net: [2]uint64{300, 100}}}},
 		{Created: ago(time.Hour), Stats: []hub.GuestStat{{VMID: 101, Name: "dns", CPU: 1, MemMB: 512}}},
 	}
+	// Proxmox keys guests by vmid only: two may share a name, and a name may be another's vmid.
+	clones := []hub.GuestStats{
+		{Created: ago(2 * time.Hour), Stats: []hub.GuestStat{{VMID: 100, Name: "web", CPU: 90}, {VMID: 105, Name: "web", CPU: 2}, {VMID: 200, Name: "db", CPU: 5}, {VMID: 300, Name: "200", CPU: 70}}},
+		{Created: ago(time.Hour), Stats: []hub.GuestStat{{VMID: 100, Name: "web", CPU: 80}, {VMID: 105, Name: "web", CPU: 4}, {VMID: 200, Name: "db", CPU: 6}, {VMID: 300, Name: "200", CPU: 60}}},
+	}
+	const missing = `"note":"the guest was missing from some buckets; Beszel counts its missing minutes as 0, so buckets around a start or stop read low"}`
 	tests := []struct {
 		name    string
 		metric  string
@@ -446,23 +452,38 @@ func TestHistoryGuests(t *testing.T) {
 	}{
 		{
 			name: "one guest by name: cpu, mem in bytes, net and disk I/O as sums", metric: "guest:web", rows: rows,
-			want: `{"metric":"guest:web","part":"cpu","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"guest:web","part":"mem","unit":"bytes","avg":1610612736,"min_bucket_avg":1073741824,"max_bucket_avg":2147483648,"high_ago_s":10800,"last":2147483648,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"guest:web","part":"net","unit":"bytes_per_s","avg":350,"min_bucket_avg":300,"max_bucket_avg":400,"high_ago_s":10800,"last":400,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"guest:web","part":"disk_io","unit":"bytes_per_s","avg":15,"min_bucket_avg":0,"max_bucket_avg":30,"high_ago_s":18000,"last":0,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+			want: `{"metric":"guest:web","part":"cpu","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing + "\n" +
+				`{"metric":"guest:web","part":"mem","unit":"bytes","avg":1610612736,"min_bucket_avg":1073741824,"max_bucket_avg":2147483648,"high_ago_s":10800,"last":2147483648,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing + "\n" +
+				`{"metric":"guest:web","part":"net","unit":"bytes_per_s","avg":350,"min_bucket_avg":300,"max_bucket_avg":400,"high_ago_s":10800,"last":400,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing + "\n" +
+				`{"metric":"guest:web","part":"disk_io","unit":"bytes_per_s","avg":15,"min_bucket_avg":0,"max_bucket_avg":30,"high_ago_s":18000,"last":0,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing,
 		},
 		{
 			name: "one guest by vmid", metric: "guest:101", rows: rows,
-			want: `{"metric":"guest:101","part":"cpu","unit":"pct","avg":4.5,"min_bucket_avg":1,"max_bucket_avg":8,"high_ago_s":18000,"last":1,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"guest:101","part":"mem","unit":"bytes","avg":402653184,"min_bucket_avg":268435456,"max_bucket_avg":536870912,"high_ago_s":3600,"last":536870912,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"guest:101","part":"net","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
-				`{"metric":"guest:101","part":"disk_io","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+			want: `{"metric":"guest:101","part":"cpu","unit":"pct","avg":4.5,"min_bucket_avg":1,"max_bucket_avg":8,"high_ago_s":18000,"last":1,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing + "\n" +
+				`{"metric":"guest:101","part":"mem","unit":"bytes","avg":402653184,"min_bucket_avg":268435456,"max_bucket_avg":536870912,"high_ago_s":3600,"last":536870912,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing + "\n" +
+				`{"metric":"guest:101","part":"net","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing + "\n" +
+				`{"metric":"guest:101","part":"disk_io","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":18000,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,` + missing,
 		},
 		{name: "unknown guest lists the valid ones", metric: "guest:mail", rows: rows, wantErr: `web has no guest "mail" in this window; valid: 100, 101, dns, web`},
+		{name: "a name two guests share", metric: "guest:web", rows: clones, wantErr: `web has 2 guests named "web" (vmid 100, 105); use guest:<vmid>`},
+		{
+			name: "a vmid beats a guest named like it", metric: "guest:200", rows: clones,
+			want: `{"metric":"guest:200","part":"cpu","unit":"pct","avg":5.5,"min_bucket_avg":5,"max_bucket_avg":6,"high_ago_s":3600,"last":6,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:200","part":"mem","unit":"bytes","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":7200,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:200","part":"net","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":7200,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"guest:200","part":"disk_io","unit":"bytes_per_s","avg":0,"min_bucket_avg":0,"max_bucket_avg":0,"high_ago_s":7200,"last":0,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
 		{
 			name: "top guests by cpu", metric: "top_guests:cpu", rows: rows,
-			want: `{"metric":"top_guests:cpu","part":"dns","unit":"pct","avg":4.5,"min_bucket_avg":1,"max_bucket_avg":8,"high_ago_s":18000,"last":1,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"2 of 2 guests, ranked by highest bucket"}` + "\n" +
-				`{"metric":"top_guests:cpu","part":"web","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+			want: `{"metric":"top_guests:cpu","part":"dns (101)","unit":"pct","avg":4.5,"min_bucket_avg":1,"max_bucket_avg":8,"high_ago_s":18000,"last":1,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"2 of 2 guests, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_guests:cpu","part":"web (100)","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":10800,"last":4,"last_ago_s":10800,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
+		},
+		{
+			name: "top guests keeps guests that share a name apart", metric: "top_guests:cpu", rows: clones,
+			want: `{"metric":"top_guests:cpu","part":"web (100)","unit":"pct","avg":85,"min_bucket_avg":80,"max_bucket_avg":90,"high_ago_s":7200,"last":80,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2,"note":"4 of 4 guests, ranked by highest bucket"}` + "\n" +
+				`{"metric":"top_guests:cpu","part":"200 (300)","unit":"pct","avg":65,"min_bucket_avg":60,"max_bucket_avg":70,"high_ago_s":7200,"last":60,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"top_guests:cpu","part":"db (200)","unit":"pct","avg":5.5,"min_bucket_avg":5,"max_bucket_avg":6,"high_ago_s":3600,"last":6,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}` + "\n" +
+				`{"metric":"top_guests:cpu","part":"web (105)","unit":"pct","avg":3,"min_bucket_avg":2,"max_bucket_avg":4,"high_ago_s":3600,"last":4,"last_ago_s":3600,"buckets":2,"expected_buckets":84,"coverage_pct":2}`,
 		},
 		{
 			name: "no running guest in the window", metric: "top_guests:mem", rows: []hub.GuestStats{},

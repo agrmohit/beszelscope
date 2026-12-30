@@ -172,7 +172,7 @@ func TestMetricHistoryGuests(t *testing.T) {
 		parts = append(parts, fmt.Sprintf("%s/%s=%g", s.Metric, s.Part, s.MaxBucketAvg))
 	}
 	got := strings.Join(parts, " ")
-	want := "guest:100/cpu=4 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/dns=7 top_guests:cpu/web-vm=4"
+	want := "guest:100/cpu=4 guest:100/mem=0 guest:100/net=0 guest:100/disk_io=0 top_guests:cpu/dns (101)=7 top_guests:cpu/web-vm (100)=4"
 	if got != want || h.count("GuestStats") != 1 {
 		t.Errorf("got  %s(%d reads)\nwant %s", got, h.count("GuestStats"), want)
 	}
