@@ -65,13 +65,20 @@ const (
 	MetricTemp      MetricKind = "temp"
 	MetricGPU       MetricKind = "gpu"
 	MetricContainer MetricKind = "container"
+	MetricTopCtrs   MetricKind = "top_containers" // one server's containers ranked by a measure
 	MetricMonitor   MetricKind = "monitor"
+)
+
+// topMeasures are what top_containers ranks by, and topUnits their units.
+var (
+	topMeasures = []string{"cpu", "mem", "net", "disk_io"}
+	topUnits    = map[string]string{"cpu": "pct", "mem": "bytes", "net": "bytes_per_s", "disk_io": "bytes_per_s"}
 )
 
 // metricKinds lists every kind, in the order errors name them.
 var metricKinds = []MetricKind{
 	MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDisk, MetricInodes, MetricDiskIO,
-	MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU, MetricContainer, MetricMonitor,
+	MetricNet, MetricNetErrors, MetricTCP, MetricLoad, MetricTemp, MetricGPU, MetricContainer, MetricTopCtrs, MetricMonitor,
 }
 
 // Metric is one requested metric: a kind and an optional target.
@@ -94,7 +101,7 @@ const (
 // source is the collection metrics of kind k are read from.
 func (k MetricKind) source() Source {
 	switch k {
-	case MetricContainer:
+	case MetricContainer, MetricTopCtrs:
 		return SourceContainers
 	case MetricMonitor:
 		return SourceMonitors
@@ -123,6 +130,10 @@ func ParseMetrics(raw []string) ([]Metric, []Source, error) {
 		case MetricContainer, MetricMonitor:
 			if target == "" {
 				return nil, nil, fmt.Errorf("metric %q needs a target, e.g. %s:<name>", r, kind)
+			}
+		case MetricTopCtrs:
+			if !slices.Contains(topMeasures, target) {
+				return nil, nil, fmt.Errorf("metric %q needs a measure: top_containers:cpu, mem, net or disk_io", r)
 			}
 		case MetricDisk, MetricInodes, MetricNet, MetricNetErrors, MetricTemp, MetricGPU:
 		case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad:
@@ -210,7 +221,14 @@ type SystemHistory struct {
 type HistoryOptions struct {
 	Metrics []Metric
 	Points  int
+	Top     int // containers per top_containers metric; 0 means DefaultTop
 }
+
+// Container ranking sizes.
+const (
+	DefaultTop = 5
+	MaxTop     = 20
+)
 
 // HistoryResult is the metric_history output.
 type HistoryResult struct {
@@ -271,12 +289,16 @@ type line struct {
 	total      int64    // monitor probes, for loss
 	success    int64
 	count      *float64 // events in the window, for net_errors
+	note       string   // this line's own note, over the metric's
 }
 
 // History builds the metric_history result.
 func History(in HistoryInput, o HistoryOptions) (HistoryResult, error) {
 	if o.Points < 0 || o.Points > MaxPoints {
 		return HistoryResult{}, fmt.Errorf("points %d out of range 0-%d", o.Points, MaxPoints)
+	}
+	if o.Top < 0 || o.Top > MaxTop {
+		return HistoryResult{}, fmt.Errorf("top %d out of range 1-%d", o.Top, MaxTop)
 	}
 	out := HistoryResult{
 		AsOf:     in.Now.UTC().Truncate(time.Second),
@@ -290,15 +312,15 @@ func History(in HistoryInput, o HistoryOptions) (HistoryResult, error) {
 	var samples [][]bucket
 	for _, sh := range in.Systems {
 		for _, m := range o.Metrics {
-			lines, note, err := readLines(in, sh, m)
+			lines, note, err := readLines(in, sh, m, cmp.Or(o.Top, DefaultTop))
 			if err != nil {
 				return HistoryResult{}, err
 			}
 			for _, l := range lines {
 				item := summarise(in, l)
 				item.System, item.Metric = sh.System.Name, m.Raw
-				if note != "" {
-					item.Note = note
+				if n := cmp.Or(l.note, note); n != "" {
+					item.Note = n
 				}
 				out.Series = append(out.Series, item)
 				samples = append(samples, l.samples)
@@ -344,6 +366,8 @@ func skeleton(m Metric) []line {
 		return []line{{unit: "celsius"}}
 	case MetricContainer:
 		return []line{{part: "cpu", unit: "pct"}, {part: "mem", unit: "bytes"}}
+	case MetricTopCtrs: // one line per ranked container; this one stands in when there are none
+		return []line{{unit: topUnits[m.Target]}}
 	case MetricMonitor:
 		return []line{{unit: "ms", peaks: true}}
 	}
@@ -352,7 +376,7 @@ func skeleton(m Metric) []line {
 
 // readLines fills a metric's lines for one system. note explains an empty
 // series; err is an unknown target, which lists the valid ones.
-func readLines(in HistoryInput, sh SystemHistory, m Metric) (lines []line, note string, err error) {
+func readLines(in HistoryInput, sh SystemHistory, m Metric, top int) (lines []line, note string, err error) {
 	lines = skeleton(m)
 	failed := func(err error) ([]line, string, error) {
 		return lines, "could not read history: " + err.Error(), nil
@@ -361,6 +385,9 @@ func readLines(in HistoryInput, sh SystemHistory, m Metric) (lines []line, note 
 	case SourceContainers:
 		if err := sh.Containers.Err; err != nil {
 			return failed(err)
+		}
+		if m.Kind == MetricTopCtrs {
+			return topContainerLines(sh.Containers.Val, m, lines, top)
 		}
 		return containerLines(sh.Containers.Val, sh.System, m, lines)
 	case SourceMonitors:
@@ -402,7 +429,7 @@ func targetNoun(k MetricKind) string {
 		return "temperature sensor"
 	case MetricGPU:
 		return "GPU"
-	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricMonitor:
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricTopCtrs, MetricMonitor:
 	}
 	return ""
 }
@@ -464,7 +491,7 @@ func targetNames(x hub.Stats, k MetricKind) []string {
 		return slices.Collect(maps.Keys(x.Temps))
 	case MetricGPU:
 		return slices.Collect(maps.Keys(x.GPU))
-	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricMonitor: // no named targets
+	case MetricCPU, MetricIOWait, MetricMem, MetricSwap, MetricSwapIO, MetricDiskIO, MetricTCP, MetricLoad, MetricContainer, MetricTopCtrs, MetricMonitor: // no named targets
 	}
 	return nil
 }
@@ -560,7 +587,7 @@ func statValue(x hub.Stats, m Metric, i int) (v, hi float64, ok bool) {
 			ok = true
 		}
 		return v, 0, ok
-	case MetricContainer, MetricMonitor: // not in stats rows
+	case MetricContainer, MetricTopCtrs, MetricMonitor: // not in stats rows
 	}
 	return 0, 0, false
 }
@@ -578,6 +605,73 @@ func nicCount(nie map[string][4]uint64, target string, part int) (v, hi float64,
 		}
 	}
 	return v, 0, true
+}
+
+/*
+topContainerLines ranks one server's containers by the measure m.Target,
+highest bucket first, ties by name, and keeps the top ones.
+
+Beszel stores no per-minute container peaks, so the rank is by the highest
+bucket average. net is sent plus received; disk_io is read plus write and
+leaves out containers without readings (agents before 0.22.0). The first
+line notes how many containers were ranked.
+*/
+func topContainerLines(rows []hub.ContainerStats, m Metric, lines []line, top int) ([]line, string, error) {
+	byName := map[string]*line{}
+	for _, r := range rows {
+		for _, c := range r.Stats {
+			v, ok := topValue(c, m.Target)
+			if !ok {
+				continue
+			}
+			l := byName[c.Name]
+			if l == nil {
+				l = &line{part: c.Name, unit: lines[0].unit}
+				byName[c.Name] = l
+			}
+			l.samples = append(l.samples, bucket{at: r.Created.Time, v: v})
+		}
+	}
+	if len(byName) == 0 {
+		if m.Target == "disk_io" && slices.ContainsFunc(rows, func(r hub.ContainerStats) bool { return len(r.Stats) > 0 }) {
+			return lines, "no container reported disk I/O in this window; agents before 0.22.0 send none", nil
+		}
+		return lines, "no containers in this window", nil
+	}
+	ranked := make([]line, 0, len(byName))
+	for _, l := range byName {
+		ranked = append(ranked, *l)
+	}
+	highest := func(l line) float64 {
+		return slices.MaxFunc(l.samples, func(a, b bucket) int { return cmp.Compare(a.v, b.v) }).v
+	}
+	slices.SortFunc(ranked, func(a, b line) int {
+		return cmp.Or(cmp.Compare(highest(b), highest(a)), strings.Compare(a.part, b.part))
+	})
+	kept := ranked[:min(top, len(ranked))]
+	kept[0].note = fmt.Sprintf("%d of %d containers, ranked by highest bucket", len(kept), len(ranked))
+	return kept, "", nil
+}
+
+// topValue is one container's measure in one row, or false when the row
+// has none.
+func topValue(c hub.ContainerStat, measure string) (float64, bool) {
+	switch measure {
+	case "cpu":
+		return c.CPU, true
+	case "mem":
+		return c.MemMiB * mib, true
+	case "net":
+		if sum := c.Bandwidth[0] + c.Bandwidth[1]; sum > 0 {
+			return float64(sum), true
+		}
+		return (c.SentMB + c.RecvMB) * mib, true // agents before 0.18.3
+	case "disk_io":
+		if c.DiskIO != nil {
+			return float64(c.DiskIO[0] + c.DiskIO[1]), true
+		}
+	}
+	return 0, false
 }
 
 func containerLines(rows []hub.ContainerStats, s hub.System, m Metric, lines []line) ([]line, string, error) {
